@@ -844,7 +844,7 @@ window.GITA_VERSES = window.__GITA_INJECTED__ || null;
 <div id="root"></div>
 <div id="sheet" class="sheet-bg" hidden></div>
 <div id="toast" class="toast" role="status" hidden></div>
-<script src="birthpicker.js?v=drishti-v57"></script>
+<script src="birthpicker.js?v=drishti-v58"></script>
 <script>
 'use strict';
 // ------------------------------------------------------------------ config
@@ -1567,6 +1567,43 @@ async function ensureGita() {
   if (splash && !splash.hidden && gitaVerse && (!window.__gitaShown || window.__gitaShown.ref !== gitaVerse.ref)) window.openGitaSplash(gitaVerse, splash.classList.contains('is-auto'));
   return gitaVerse;
 }
+function shareFromIosApp() {
+  if (typeof inIosApp === 'function') return inIosApp();
+  try {
+    const cap = window.Capacitor;
+    if (!cap) return false;
+    if (typeof cap.isNativePlatform === 'function' && cap.isNativePlatform() === false) return false;
+    const platform = typeof cap.getPlatform === 'function' ? cap.getPlatform() : (cap.platform || '');
+    return platform === 'ios';
+  } catch (e) {
+    return false;
+  }
+}
+function shareFromAndroidApp() {
+  if (typeof inAndroidApp === 'function') return inAndroidApp();
+  if (shareFromIosApp()) return false;
+  try {
+    let mark = '';
+    try { mark = new URLSearchParams(location.search || '').get('shell') || ''; } catch (e) { mark = ''; }
+    if (mark === 'android') return true;
+    if (sessionStorage.getItem('dr-shell') === 'android') return true;
+    if (String(document.referrer || '').indexOf('android-app://com.ikshana.drishti') === 0) return true;
+  } catch (e) { /* no storage */ }
+  if (window.DrishtiPlay) return true;
+  return false;
+}
+const APP_STORE_SHARE_URL = 'https://apps.apple.com/app/id6836943292';
+const PLAY_STORE_SHARE_URL = 'https://play.google.com/store/apps/details?id=com.ikshana.drishti';
+function shareFooterText() {
+  if (shareFromIosApp()) return tr('Get Drishti on the App Store', 'दृष्टि ऐप स्टोर पर पाएँ');
+  if (shareFromAndroidApp()) return tr('Get Drishti on Google Play', 'दृष्टि गूगल प्ले पर पाएँ');
+  return tr('Get Drishti on App Store & Google Play', 'दृष्टि ऐप स्टोर और गूगल प्ले पर');
+}
+function shareInviteText() {
+  if (shareFromIosApp()) return 'Drishti\n' + APP_STORE_SHARE_URL;
+  if (shareFromAndroidApp()) return 'Drishti\n' + PLAY_STORE_SHARE_URL;
+  return 'Drishti\n' + APP_STORE_SHARE_URL + '\n' + PLAY_STORE_SHARE_URL;
+}
 async function shareGita() {
   let v;
   try { v = await ensureGita(); }
@@ -1594,8 +1631,7 @@ async function shareGita() {
   g.font = '700 42px Arial, sans-serif';
   g.fillText('Drishti', 80, 1770);
   g.font = '500 36px Arial, sans-serif';
-  const url = (location.protocol.startsWith('http') ? location.origin : 'https://drishti.app');
-  g.fillText(url, 80, 1830);
+  g.fillText(shareFooterText(), 80, 1830);
   await deliverCard(canvas, 'gita');
 }
 function gitaBannerLabel(v) {
@@ -2070,12 +2106,11 @@ function wrapCanvas(g, text, x, y, maxW, lineH, maxLines) {
   return y + lineH;
 }
 async function deliverCard(canvas, kind) {
-  const url = (location.protocol.startsWith('http') ? location.origin : 'https://drishti.app');
   const blob = await new Promise(res => canvas.toBlob(res, 'image/png'));
   if (!blob) return;
   const file = new File([blob], 'drishti-' + kind + '.png', {type: 'image/png'});
   if (navigator.share && navigator.canShare && navigator.canShare({files: [file]})) {
-    try { await navigator.share({files: [file], title: 'Drishti', text: 'Drishti · ' + url}); return; }
+    try { await navigator.share({files: [file], title: 'Drishti', text: shareInviteText()}); return; }
     catch (e) { if (e && e.name === 'AbortError') return; }
   }
   const a = document.createElement('a');
@@ -2132,8 +2167,7 @@ async function shareCard(kind) {
   g.font = '700 42px Arial, sans-serif';
   g.fillText('Drishti', 80, 1770);
   g.font = '500 36px Arial, sans-serif';
-  const url = (location.protocol.startsWith('http') ? location.origin : 'https://drishti.app');
-  g.fillText(url, 80, 1830);
+  g.fillText(shareFooterText(), 80, 1830);
   await deliverCard(canvas, kind);
 }
 // ------------------------------------------------------------------ kundli
@@ -3095,7 +3129,7 @@ function pageMe() {
 const PLAY_STORE_ID = 'com.ikshana.drishti';
 const PLAY_STORE_HTTPS = 'https://play.google.com/store/apps/details?id=' + PLAY_STORE_ID;
 const PLAY_STORE_MARKET = 'market://details?id=' + PLAY_STORE_ID;
-const APP_STORE_HTTPS = 'https://apps.apple.com/search?term=Drishti';
+const APP_STORE_HTTPS = 'https://apps.apple.com/app/id6836943292';
 function rateState() {
   const v = store.get('rate', {}) || {};
   const days = Array.isArray(v.days) ? v.days.filter(d => typeof d === 'string').slice(-14) : [];
@@ -3220,6 +3254,6 @@ window.shareGitaCard = () => shareCard('gita');
   maybeShowRate();
 })();
 </script>
-<script src="connect.js?v=drishti-v57"></script>
+<script src="connect.js?v=drishti-v58"></script>
 </body>
 </html>

@@ -130,7 +130,7 @@ def test_background_music_never_starts():
         assert gone not in html
     assert "drishtiMusicHold" not in connect and "drishtiMusicRelease" not in connect
     assert "does not play background music" in credits and "no third-party music license" in credits
-    assert "drishti-v57" in open(os.path.join(root, "web", "sw.js"), encoding="utf-8").read()
+    assert "drishti-v58" in open(os.path.join(root, "web", "sw.js"), encoding="utf-8").read()
 
 
 def test_home_asks_for_the_device_date():
@@ -157,7 +157,7 @@ def test_home_periods_card_and_local_clock():
     assert "Good evening" in greet and "clock.getHours() < 5" in greet
     assert "function glanceTitle" in html and "function horoGlanceSentence" in html
     assert "glanceHoroLine" not in html
-    assert "drishti-v57" in open(os.path.join(os.path.dirname(__file__), "..", "web", "sw.js"), encoding="utf-8").read()
+    assert "drishti-v58" in open(os.path.join(os.path.dirname(__file__), "..", "web", "sw.js"), encoding="utf-8").read()
 
 
 def test_profile_screen_drops_invite_and_sign_in():
@@ -218,7 +218,7 @@ def test_owned_play_question_is_sent_again_instead_of_bought():
     assert "buyPlayQuestion" in ask and "buyFreshPlayQuestion" in ask
     assert "payment_invalid" in ask and "keepPlayToken(purchaseToken)" in ask
     assert "response.complete('success')" in html
-    assert "drishti-v57" in open(os.path.join(root, "web", "sw.js"), encoding="utf-8").read()
+    assert "drishti-v58" in open(os.path.join(root, "web", "sw.js"), encoding="utf-8").read()
 
 
 def test_answer_opens_in_a_reading_sheet():
@@ -232,7 +232,7 @@ def test_answer_opens_in_a_reading_sheet():
     assert "openAnswerSheet(aiEl, true)" in ask
     assert "openAnswerSheet(painted, true)" in ask
     assert "id=\"askSend\"" in html and "priceLabel()" in html
-    assert "drishti-v57" in open(os.path.join(os.path.dirname(__file__), "..", "web", "sw.js"), encoding="utf-8").read()
+    assert "drishti-v58" in open(os.path.join(os.path.dirname(__file__), "..", "web", "sw.js"), encoding="utf-8").read()
 
 
 def test_rate_prompt_is_quiet_and_remembers_a_dismissal():
@@ -252,7 +252,7 @@ def test_rate_prompt_is_quiet_and_remembers_a_dismissal():
     assert "closeSheet({skipRate: true})" in ask
     closed = html.split("function closeSheet", 1)[1].split("function bindSheetSwipe", 1)[0]
     assert "answer-read" in closed and "v.read = true" in closed
-    assert "drishti-v57" in open(os.path.join(os.path.dirname(__file__), "..", "web", "sw.js"), encoding="utf-8").read()
+    assert "drishti-v58" in open(os.path.join(os.path.dirname(__file__), "..", "web", "sw.js"), encoding="utf-8").read()
     assert "Rate on the App Store" in rate and "App Store पर रेट करें" in rate
     assert "apps.apple.com" in rate and "if (inIosApp())" in rate
 
@@ -485,7 +485,7 @@ def test_planet_detail_opens_in_a_sheet():
     assert "max-height:58px" not in html
     assert "body.app-fit .info .m{display:-webkit-box" not in html
     assert "if (o) openReading(o, src)" in html
-    assert "drishti-v57" in open(os.path.join(root, "web", "sw.js"), encoding="utf-8").read()
+    assert "drishti-v58" in open(os.path.join(root, "web", "sw.js"), encoding="utf-8").read()
 
 
 def test_panchang_and_pdf_endpoints(client):
@@ -610,7 +610,7 @@ def test_script_urls_match_the_service_worker_and_are_not_cached(client):
     html = open(os.path.join(root, "web", "index.html"), encoding="utf-8").read()
     connect = open(os.path.join(root, "web", "connect.js"), encoding="utf-8").read()
     cache = sw.split("const CACHE = '", 1)[1].split("'", 1)[0]
-    assert cache == "drishti-v57"
+    assert cache == "drishti-v58"
     assert 'src="birthpicker.js?v=' + cache + '"' in html
     assert 'src="connect.js?v=' + cache + '"' in html
     assert "cache: 'no-store'" in sw
@@ -637,3 +637,27 @@ def test_script_urls_match_the_service_worker_and_are_not_cached(client):
     bridge = open(os.path.join(root, "ios", "plugins", "DrishtiNative", "DrishtiBridgeViewController.swift"), encoding="utf-8").read()
     assert "allowsInlineMediaPlayback = true" in bridge
     assert "mediaTypesRequiringUserActionForPlayback = []" in bridge
+
+
+def test_share_cards_use_store_links_instead_of_the_site_url():
+    root = os.path.join(os.path.dirname(__file__), "..")
+    html = open(os.path.join(root, "web", "index.html"), encoding="utf-8").read()
+    assert "https://apps.apple.com/app/id6836943292" in html
+    assert "https://play.google.com/store/apps/details?id=com.ikshana.drishti" in html
+    assert "function shareFooterText" in html and "function shareInviteText" in html
+    assert "Get Drishti on App Store & Google Play" in html
+    assert "Get Drishti on the App Store" in html
+    assert "Get Drishti on Google Play" in html
+    gita = html.split("async function shareGita()", 1)[1].split("async function deliverCard", 1)[0]
+    deliver = html.split("async function deliverCard", 1)[1].split("async function shareCard", 1)[0]
+    card = html.split("async function shareCard", 1)[1].split("window.shareGitaCard", 1)[0]
+    for chunk in (gita, deliver, card):
+        assert "location.origin" not in chunk
+        assert "drishti-ios.vercel.app" not in chunk
+        assert "dristi-six.vercel.app" not in chunk
+        assert "drishti.app" not in chunk
+    assert "g.fillText(shareFooterText(), 80, 1830)" in gita
+    assert "g.fillText(shareFooterText(), 80, 1830)" in card
+    assert "navigator.share({files: [file], title: 'Drishti', text: shareInviteText()})" in deliver
+    assert "url:" not in deliver.split("navigator.share", 1)[1].split("}", 1)[0]
+    assert "shareFromIosApp()" in html and "shareFromAndroidApp()" in html
