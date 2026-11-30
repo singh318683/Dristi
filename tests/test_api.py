@@ -140,7 +140,7 @@ def test_background_music_is_one_synthesized_drone():
     assert "drishtiUnlockAudio" in html
     assert ".mp3" not in html and ".ogg" not in html and ".m4a" not in html
     assert "Web Audio" in credits and "no third-party music license" in credits
-    assert "drishti-v18" in open(os.path.join(root, "web", "sw.js"), encoding="utf-8").read()
+    assert "drishti-v19" in open(os.path.join(root, "web", "sw.js"), encoding="utf-8").read()
 
 
 def test_home_asks_for_the_device_date():
@@ -167,7 +167,7 @@ def test_home_periods_card_and_local_clock():
     assert "Good evening" in greet and "clock.getHours() < 5" in greet
     assert "function glanceTitle" in html and "function horoGlanceSentence" in html
     assert "glanceHoroLine" not in html
-    assert "drishti-v18" in open(os.path.join(os.path.dirname(__file__), "..", "web", "sw.js"), encoding="utf-8").read()
+    assert "drishti-v19" in open(os.path.join(os.path.dirname(__file__), "..", "web", "sw.js"), encoding="utf-8").read()
 
 
 def test_profile_screen_drops_invite_and_sign_in():
@@ -228,7 +228,7 @@ def test_owned_play_question_is_sent_again_instead_of_bought():
     assert "buyPlayQuestion" in ask and "buyFreshPlayQuestion" in ask
     assert "payment_invalid" in ask and "keepPlayToken(purchaseToken)" in ask
     assert "response.complete('success')" in html
-    assert "drishti-v18" in open(os.path.join(root, "web", "sw.js"), encoding="utf-8").read()
+    assert "drishti-v19" in open(os.path.join(root, "web", "sw.js"), encoding="utf-8").read()
 
 
 def test_answer_opens_in_a_reading_sheet():
@@ -242,7 +242,7 @@ def test_answer_opens_in_a_reading_sheet():
     assert "openAnswerSheet(aiEl, true)" in ask
     assert "openAnswerSheet(painted, true)" in ask
     assert "id=\"askSend\"" in html and "priceLabel()" in html
-    assert "drishti-v18" in open(os.path.join(os.path.dirname(__file__), "..", "web", "sw.js"), encoding="utf-8").read()
+    assert "drishti-v19" in open(os.path.join(os.path.dirname(__file__), "..", "web", "sw.js"), encoding="utf-8").read()
 
 
 def test_rate_prompt_is_quiet_and_remembers_a_dismissal():
@@ -262,7 +262,7 @@ def test_rate_prompt_is_quiet_and_remembers_a_dismissal():
     assert "closeSheet({skipRate: true})" in ask
     closed = html.split("function closeSheet", 1)[1].split("function bindSheetSwipe", 1)[0]
     assert "answer-read" in closed and "v.read = true" in closed
-    assert "drishti-v18" in open(os.path.join(os.path.dirname(__file__), "..", "web", "sw.js"), encoding="utf-8").read()
+    assert "drishti-v19" in open(os.path.join(os.path.dirname(__file__), "..", "web", "sw.js"), encoding="utf-8").read()
 
 
 def test_planet_detail_opens_in_a_sheet():
@@ -275,7 +275,7 @@ def test_planet_detail_opens_in_a_sheet():
     assert "max-height:58px" not in html
     assert "body.app-fit .info .m{display:-webkit-box" not in html
     assert "if (o) openReading(o, src)" in html
-    assert "drishti-v18" in open(os.path.join(root, "web", "sw.js"), encoding="utf-8").read()
+    assert "drishti-v19" in open(os.path.join(root, "web", "sw.js"), encoding="utf-8").read()
 
 
 def test_panchang_and_pdf_endpoints(client):
@@ -366,3 +366,27 @@ def test_chart_endpoint_stays_lahiri_even_if_the_caller_thread_is_fagan(client):
     assert body["lagna"]["sign"] == "Scorpio" and body["lagna"]["degree"] > 18
     assert body["dasha"]["current"]["mahadasha"]["start"] == "2024-06-29"
     assert body["dasha"]["current"]["antardasha"]["lord"] == "Rahu"
+
+
+def test_share_cards_use_store_links_instead_of_the_site_url():
+    root = os.path.join(os.path.dirname(__file__), "..")
+    html = open(os.path.join(root, "web", "index.html"), encoding="utf-8").read()
+    assert "https://apps.apple.com/app/id6836943292" in html
+    assert "https://play.google.com/store/apps/details?id=com.ikshana.drishti" in html
+    assert "function shareFooterText" in html and "function shareInviteText" in html
+    assert "Get Drishti on App Store & Google Play" in html
+    assert "Get Drishti on the App Store" in html
+    assert "Get Drishti on Google Play" in html
+    gita = html.split("async function shareGita()", 1)[1].split("async function deliverCard", 1)[0]
+    deliver = html.split("async function deliverCard", 1)[1].split("async function shareCard", 1)[0]
+    card = html.split("async function shareCard", 1)[1].split("window.shareGitaCard", 1)[0]
+    for chunk in (gita, deliver, card):
+        assert "location.origin" not in chunk
+        assert "drishti-ios.vercel.app" not in chunk
+        assert "dristi-six.vercel.app" not in chunk
+        assert "drishti.app" not in chunk
+    assert "g.fillText(shareFooterText(), 80, 1830)" in gita
+    assert "g.fillText(shareFooterText(), 80, 1830)" in card
+    assert "navigator.share({files: [file], title: 'Drishti', text: shareInviteText()})" in deliver
+    assert "url:" not in deliver.split("navigator.share", 1)[1].split("}", 1)[0]
+    assert "shareFromIosApp()" in html and "shareFromAndroidApp()" in html
