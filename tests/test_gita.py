@@ -75,7 +75,7 @@ def test_homepage_inlines_the_verse_list(client):
     # Every full load shows the splash: the splash script never remembers a dismissal.
     splash_js = html.split("window.GITA_VERSES =", 1)[1].split("</script>", 1)[0]
     assert "sessionStorage" not in splash_js
-    # Share cards may remember the Android app mark for this tab only.
+    # The only per-tab value on the page is the Android app mark.
     import re
     assert set(re.findall(r"sessionStorage\.\w+\('([^']+)'", html)) == {"dr-shell"}
     assert "dr-gita-splash" not in html
