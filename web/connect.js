@@ -145,34 +145,202 @@
     if (!msg) msg = tr('Something went wrong. Please try again.', 'कुछ गड़बड़ हुई। फिर कोशिश करें।');
     if (window.toast) toast(String(msg).slice(0, 180));
   }
-  async function list() {
-    const data = await api('/api/connect/astrologers?device=' + encodeURIComponent(DEVICE));
-    const rows = (data.astrologers || []).map(a => `<div class="connect-row">
-      <div class="connect-av" aria-hidden="true">${esc(a.initial)}</div>
-      <div class="connect-main">
-        <b>${esc(a.name)}</b>
-        <p><span class="connect-dot"></span>${tr('Online', 'ऑनलाइन')} · ${esc(a.rate_label)} · ${esc(a.rating_label)} · ${a.years} ${tr('years', 'वर्ष')}</p>
-        <p>${esc((a.specialties || []).join(', '))} · ${esc((a.languages || []).join(', '))}</p>
-        ${a.demo ? `<p>${tr('App Review demo. Not a real person.', 'ऐप समीक्षा डेमो। यह कोई वास्तविक व्यक्ति नहीं है।')}</p>
-          <button type="button" class="btn quiet" id="demoCredit">${tr('Add review credit', 'समीक्षा क्रेडिट जोड़ें')}</button>` : ''}
-        <div class="connect-actions">
+  // ---- Favourites, usual hours, and "notify me when online" ----
+  function viewerTz() {
+    try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { return ''; }
+  }
+  function hoursText(a) {
+    return tr(a.hours_label || '', a.hours_label_hi || a.hours_label || '');
+  }
+  // Which app can receive pushes: 'ios' (Capacitor push plugin), 'android' (the app opened
+  // the page with push=fcm), or '' for the web and for app builds without notifications.
+  function pushKind() {
+    try {
+      if (appShellName() === 'ios' && window.Capacitor && typeof Capacitor.isPluginAvailable === 'function' && Capacitor.isPluginAvailable('PushNotifications')) return 'ios';
+    } catch (e) { /* no plugin */ }
+    if (androidShell()) {
+      try {
+        if (new URLSearchParams(location.search || '').get('push') === 'fcm') sessionStorage.setItem('dr-push', 'fcm');
+        if (sessionStorage.getItem('dr-push') === 'fcm') return 'android';
+      } catch (e) { /* private mode */ }
+    }
+    return '';
+  }
+  function pushPlugin() {
+    try { return (window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.PushNotifications) || null; } catch (e) { return null; }
+  }
+  function pushState(value) {
+    try {
+      if (value !== undefined) localStorage.setItem('dr-push-ok', value);
+      return localStorage.getItem('dr-push-ok') || '';
+    } catch (e) { return ''; }
+  }
+  function sendPushToken(platform, token) {
+    if (!token) return Promise.resolve();
+    pushState('granted');
+    const lang = (typeof S !== 'undefined' && S.lang === 'hi') ? 'hi' : 'en';
+    return api('/api/connect/push/register', {device: DEVICE, platform: platform, token: String(token), lang: lang}).catch(() => {});
+  }
+  let iosPushBound = false;
+  function bindIosPush() {
+    const P = pushPlugin();
+    if (!P || iosPushBound) return P;
+    iosPushBound = true;
+    try {
+      P.addListener('registration', t => { sendPushToken('ios', t && t.value); });
+      P.addListener('pushNotificationActionPerformed', ev => {
+        const data = (ev && ev.notification && ev.notification.data) || {};
+        if (data.astrologer_id) openAstrologer(String(data.astrologer_id));
+      });
+    } catch (e) { /* older app build */ }
+    return P;
+  }
+  function pushOffToast() {
+    if (window.toast) toast(tr('Notifications are off for Drishti. Turn them on in your phone settings.', 'दृष्टि के लिए सूचनाएँ बंद हैं। फ़ोन की सेटिंग में इन्हें चालू करें।'));
+  }
+  // Ask for notification permission after a favourite or "notify me" tap. again: ask even
+  // if the person said no before (the "notify me" switch), not just after a first favourite.
+  async function askForPush(astroId, again) {
+    const kind = pushKind();
+    if (kind === 'ios') {
+      const P = bindIosPush();
+      if (!P) return;
+      try {
+        let perm = await P.checkPermissions();
+        if (perm.receive === 'prompt' || perm.receive === 'prompt-with-rationale') perm = await P.requestPermissions();
+        if (perm.receive === 'granted') await P.register();
+        else { pushState('denied'); if (again) pushOffToast(); }
+      } catch (e) { /* the app has no push entitlement yet */ }
+    } else if (kind === 'android') {
+      const known = pushState();
+      if (known === 'granted' || (known === 'denied' && !again)) return;
+      // The app asks Android for permission, then reopens this page with its token.
+      location.href = 'intent://push?astro=' + encodeURIComponent(astroId || '') + '#Intent;scheme=drishti;package=com.ikshana.drishti;end';
+    }
+  }
+  function astroRow(a, kind) {
+    const online = a.online !== false;
+    const hours = hoursText(a);
+    const heart = `<button type="button" class="connect-fav${a.favorite ? ' on' : ''}" data-fav="${esc(a.id)}" data-on="${a.favorite ? '1' : '0'}" aria-pressed="${a.favorite ? 'true' : 'false'}" aria-label="${a.favorite ? tr('Remove from favourites', 'पसंदीदा से हटाएँ') : tr('Save to favourites', 'पसंदीदा में जोड़ें')}">${a.favorite ? '♥' : '♡'}</button>`;
+    const status = online
+      ? `<span class="connect-dot"></span>${tr('Online', 'ऑनलाइन')}`
+      : `<span class="connect-dot off"></span>${tr('Offline', 'ऑफ़लाइन')}`;
+    const actions = online
+      ? `<div class="connect-actions">
           <button type="button" class="btn" data-mode="chat" data-id="${esc(a.id)}">${tr('Chat', 'चैट')}</button>
           <button type="button" class="btn quiet" data-mode="call" data-id="${esc(a.id)}">${tr('Call', 'कॉल')}</button>
-        </div>
+        </div>`
+      : (kind ? `<label class="connect-notify"><input type="checkbox" data-notify="${esc(a.id)}"${a.notify ? ' checked' : ''}> ${tr('Notify me when online', 'ऑनलाइन होने पर सूचना दें')}</label>` : '');
+    return `<div class="connect-row${online ? '' : ' offline'}" data-row="${esc(a.id)}">
+      <div class="connect-av" aria-hidden="true">${esc(a.initial)}</div>
+      <div class="connect-main">
+        <div class="spread"><b>${esc(a.name)}</b>${heart}</div>
+        <p>${status} · ${esc(a.rate_label)} · ${esc(a.rating_label)} · ${a.years} ${tr('years', 'वर्ष')}</p>
+        <p>${esc((a.specialties || []).join(', '))} · ${esc((a.languages || []).join(', '))}</p>
+        ${hours ? `<p class="connect-hours">${esc(hours)}</p>` : ''}
+        ${a.demo ? `<p>${tr('App Review demo. Not a real person.', 'ऐप समीक्षा डेमो। यह कोई वास्तविक व्यक्ति नहीं है।')}</p>
+          <button type="button" class="btn quiet" id="demoCredit">${tr('Add review credit', 'समीक्षा क्रेडिट जोड़ें')}</button>` : ''}
+        ${actions}
       </div>
-    </div>`).join('');
+    </div>`;
+  }
+  function pushNote(kind, favs) {
+    if (kind || !favs.length) return '';
+    if (nativeShell()) return `<p class="sub connect-note" id="pushSoon">${tr("We'll notify you when the app update with notifications is out.", 'सूचनाओं वाला ऐप अपडेट आने पर हम आपको बताएँगे।')}</p>`;
+    return `<p class="sub connect-note" id="pushSoon">${tr('Alerts when a favourite comes online are coming to the Drishti app.', 'पसंदीदा ज्योतिषी के ऑनलाइन होने की सूचना दृष्टि ऐप में आ रही है।')}</p>`;
+  }
+  async function list(focusId) {
+    const data = await api('/api/connect/astrologers?device=' + encodeURIComponent(DEVICE) + '&tz=' + encodeURIComponent(viewerTz()));
+    const kind = pushKind();
+    const favs = data.favorites || [];
+    const favIds = {};
+    favs.forEach(a => { favIds[a.id] = true; });
+    const others = (data.astrologers || []).filter(a => !favIds[a.id]);
+    const favSection = favs.length ? `<section class="connect-favs" id="connectFavs" aria-label="${tr('Favourites', 'पसंदीदा')}">
+        <h4 class="connect-sec">♥ ${tr('Favourites', 'पसंदीदा')}</h4>
+        ${favs.map(a => astroRow(a, kind)).join('')}
+        ${pushNote(kind, favs)}
+      </section>` : '';
+    const rows = others.map(a => astroRow(a, kind)).join('');
+    const empty = favs.length
+      ? `<div class="connect-empty" id="connectEmpty"><p>${tr('No other astrologer is online right now.', 'अभी कोई और ज्योतिषी ऑनलाइन नहीं है।')}</p></div>`
+      : `<div class="connect-empty" id="connectEmpty"><p>${tr('No astrologer is online right now.', 'अभी कोई ज्योतिषी ऑनलाइन नहीं है।')}</p><p class="sub">${tr('Check back in a little while.', 'थोड़ी देर बाद फिर देखें।')}</p></div>`;
     const codeBtn = data.demo_code ? `<button type="button" class="btn quiet block" id="demoCode">${tr('App Review code', 'ऐप समीक्षा कोड')}</button>` : '';
     sheet(`<div class="sheet connect" role="dialog" aria-modal="true" aria-label="${tr('Astrologers', 'ज्योतिषी')}">
       <button type="button" class="sheet-handle" aria-label="${tr('Drag down to close', 'बंद करने के लिए नीचे खींचें')}"><i></i></button>
       <div class="spread"><h3>${tr('Astrologers', 'ज्योतिषी')}</h3><button type="button" class="iconbtn" data-x aria-label="${tr('Close', 'बंद करें')}">×</button></div>
-      ${rows || `<div class="connect-empty" id="connectEmpty"><p>${tr('No astrologer is online right now.', 'अभी कोई ज्योतिषी ऑनलाइन नहीं है।')}</p><p class="sub">${tr('Check back in a little while.', 'थोड़ी देर बाद फिर देखें।')}</p></div>`}
+      ${favSection}
+      ${favs.length && rows ? `<h4 class="connect-sec">${tr('Online now', 'अभी ऑनलाइन')}</h4>` : ''}
+      ${rows || empty}
       ${codeBtn}
     </div>`);
     document.querySelectorAll('#sheet [data-mode]').forEach(b => b.onclick = () => checkout(b.dataset.id, b.dataset.mode).catch(showErr));
+    document.querySelectorAll('#sheet [data-fav]').forEach(b => b.onclick = () => {
+      const id = b.dataset.fav;
+      const save = b.dataset.on !== '1';
+      b.disabled = true;
+      api('/api/connect/favorites', {device: DEVICE, astrologer_id: id, favorite: save}).then(() => {
+        if (window.toast) toast(save ? tr('Saved to favourites', 'पसंदीदा में जोड़ा') : tr('Removed from favourites', 'पसंदीदा से हटाया'));
+        if (save) askForPush(id, false);
+        return list();
+      }).catch(err => { b.disabled = false; showErr(err); });
+    });
+    document.querySelectorAll('#sheet [data-notify]').forEach(box => box.onchange = () => {
+      const id = box.dataset.notify;
+      const want = !!box.checked;
+      api('/api/connect/notify', {device: DEVICE, astrologer_id: id, notify: want}).then(() => {
+        if (want) askForPush(id, true);
+      }).catch(err => { box.checked = !want; showErr(err); });
+    });
     const credit = $('#demoCredit');
     if (credit) credit.onclick = () => addDemoCredit().then(() => list()).catch(showErr);
     const code = $('#demoCode');
     if (code) code.onclick = () => openDemoCode();
+    if (focusId) {
+      const row = document.querySelector('#sheet [data-row="' + String(focusId).replace(/["\\]/g, '') + '"]');
+      if (row) {
+        row.classList.add('focus');
+        try { row.scrollIntoView({block: 'center'}); } catch (e) { /* old browser */ }
+      } else if (window.toast) {
+        toast(tr('That astrologer is not available right now.', 'वह ज्योतिषी अभी उपलब्ध नहीं हैं।'));
+      }
+    }
+  }
+  // A notification tap: open the list with that astrologer once the page knows the feature is on.
+  function openAstrologer(id, tries) {
+    const n = tries || 0;
+    if (!on()) {
+      if (n < 40) setTimeout(() => openAstrologer(id, n + 1), 250);
+      return;
+    }
+    if (location.hash === '#astro' || location.hash === '#admin') return;
+    list(id).catch(showErr);
+  }
+  // The Android app hands back its push token (and a tapped astrologer) in the address:
+  // #dpush=TOKEN&perm=granted|denied&astro=ID, or #connect=ID after a notification tap.
+  function takePushHash() {
+    const hash = location.hash || '';
+    if (hash.indexOf('#dpush=') !== 0 && hash.indexOf('#connect=') !== 0 && hash.indexOf('#perm=') !== 0) return;
+    let params;
+    try { params = new URLSearchParams(hash.slice(1)); } catch (e) { return; }
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* old browser */ }
+    const token = params.get('dpush') || '';
+    const perm = params.get('perm') || '';
+    const astro = params.get('connect') || params.get('astro') || '';
+    if (androidShell()) {
+      try { sessionStorage.setItem('dr-push', 'fcm'); } catch (e) { /* private mode */ }
+      if (perm === 'denied') { pushState('denied'); pushOffToast(); }
+      if (token && perm !== 'denied') sendPushToken('android', token);
+    }
+    if (astro) openAstrologer(astro);
+  }
+  function startPush() {
+    try { takePushHash(); } catch (e) { /* never block the page */ }
+    if (pushKind() !== 'ios') return;
+    const P = bindIosPush();
+    if (!P) return;
+    // Refresh the token on each launch once the person has allowed notifications.
+    P.checkPermissions().then(perm => { if (perm && perm.receive === 'granted') return P.register(); }).catch(() => {});
   }
   function openDemoCode() {
     sheet(`<div class="sheet connect" role="dialog" aria-modal="true" aria-labelledby="demoCodeTitle">
@@ -1554,6 +1722,20 @@
     const quiet = money.payouts_ready ? ' quiet' : '';
     return `<button type="button" class="btn${quiet}" id="astroStripe" data-payout-method="stripe">${label}</button>${privacy}`;
   }
+  function mountHours(me, token) {
+    const spot = $('#hoursMount');
+    if (!spot || !window.DrishtiHoursEditor) return;
+    DrishtiHoursEditor.mount(spot, me.hours, {
+      tr: tr, label: me.hours_label, labelHi: me.hours_label_hi,
+      save: hours => api('/api/connect/astro/hours', hours, token).then(view => {
+        me.hours = view.hours;
+        me.hours_label = view.hours_label;
+        me.hours_label_hi = view.hours_label_hi;
+        return view;
+      }),
+      onError: showErr,
+    });
+  }
   function renderAstroMode(desk, money, me, token) {
     preloadLiveKit();
     if (sessionStorage.getItem('dr-astro-return') === 'earn') {
@@ -1633,6 +1815,7 @@
           <input class="input" id="rateDollars" inputmode="decimal" value="${esc((Number(me.rate_cents) / 100).toFixed(2))}" aria-label="${tr('Rate per minute', 'प्रति मिनट शुल्क')}">
           <p class="sub">$${(plans.low / 100).toFixed(2)}–$${(plans.high / 100).toFixed(2)}</p>
           <button class="btn" type="submit">${tr('Save rate', 'शुल्क सहेजें')}</button></form>
+        <div id="hoursMount"></div>
         <div class="card"><h3>${tr('Payout method', 'भुगतान तरीका')}</h3><p>${money.payout_method === 'paypal' ? 'PayPal' : 'Stripe'}</p>
           <button type="button" class="btn quiet" id="payoutChange">${tr('Change', 'बदलें')}</button>
           <p class="sub">${tr('Another method can be added here later.', 'बाद में यहाँ दूसरा तरीका जोड़ा जा सकता है।')}</p></div>
@@ -1647,6 +1830,7 @@
           <p class="legal"><a href="terms.html">${tr('Terms of Service', 'सेवा की शर्तें')}</a> · <a href="privacy.html">${tr('Privacy Policy', 'गोपनीयता नीति')}</a></p>
           <button type="button" class="danger" id="deleteAstro">${tr('Delete astrologer account', 'ज्योतिषी खाता हटाएँ')}</button>
           <p class="sub">${tr('Your public listing is removed as soon as you confirm.', 'पुष्टि करते ही आपकी सार्वजनिक प्रोफ़ाइल हट जाती है।')}</p></div>`;
+      mountHours(me, token);
       $('#rateForm').onsubmit = e => {
         e.preventDefault();
         const dollars = parseFloat(String($('#rateDollars').value).replace(/[^0-9.]/g, ''));
@@ -2172,7 +2356,7 @@
       }).catch(showErr);
     };
   }
-  window.DrishtiConnect = {takeover: takeover, offer: offer, list: list, stop: stop, paintBanner: paintBanner, paintWallet: paintWallet, switchToAstro: switchToAstro, openDelete: openDelete};
+  window.DrishtiConnect = {openAstrologer: openAstrologer, takeover: takeover, offer: offer, list: list, stop: stop, paintBanner: paintBanner, paintWallet: paintWallet, switchToAstro: switchToAstro, openDelete: openDelete};
   if (store.get('app-mode') === 'astro' && sessionStorage.getItem('dr-astro-token') && location.hash !== '#astro' && location.hash !== '#admin') {
     location.hash = '#astro';
   }
@@ -2183,4 +2367,5 @@
   // The page's first render runs before this file loads. A fresh visit to /#admin or /admin
   // would otherwise stop at onboarding, so render the admin view once this file is ready.
   if (location.hash === '#admin' && typeof render === 'function') render();
+  startPush();
 })();

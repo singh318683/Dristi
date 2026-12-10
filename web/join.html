@@ -28,6 +28,20 @@ label.lbl{display:block;font-weight:700;font-size:14px;margin-bottom:6px}
 .hint{font-size:13px;color:var(--muted);margin:4px 0 0}
 .input{width:100%;min-height:50px;border:1.5px solid var(--line-strong);border-radius:12px;padding:10px 14px;background:var(--surface);font:inherit;font-size:16px;color:var(--ink)}
 textarea.input{resize:vertical;min-height:96px}
+.sub{color:var(--muted);font-size:14px;margin:0 0 8px}
+.iconbtn{min-width:44px;min-height:44px;border:0;background:none;font-size:22px;color:var(--muted);cursor:pointer}
+#hoursMount{margin-top:14px}
+.hours-card h3{margin:0 0 6px}
+.hours-card .hours-tz{display:block;margin:6px 0 10px;font-weight:700;font-size:14px}
+.hours-card .btn{margin-top:6px}
+.hours-day{display:flex;gap:10px;align-items:flex-start;padding:6px 0;border-top:1px solid var(--line)}
+.hours-day>b{width:52px;flex:none;padding-top:12px}
+.hours-ranges{flex:1;display:flex;flex-direction:column;gap:6px;min-width:0}
+.hours-range{display:flex;gap:6px;align-items:center}
+.hours-range .input{flex:1;min-width:0;min-height:44px;padding:6px 8px}
+.hours-ranges .sub{padding-top:12px}
+.hours-add{align-self:flex-start;width:auto;min-height:40px;padding:0 14px}
+.hours-preview{color:var(--muted);font-size:14px;margin:10px 0}
 .input:focus{outline:2px solid var(--primary-line);border-color:var(--primary)}
 .rate{display:flex;align-items:center;gap:8px}
 .rate .cur{font-size:18px;font-weight:700;color:var(--muted)}
@@ -179,6 +193,7 @@ a{color:var(--primary)}
   <p class="foot">Ikshana Solutions LLC · <a href="/support.html" data-en="Support" data-hi="सहायता">Support</a></p>
 </div>
 
+<script src="/hours-editor.js?v=drishti-v62"></script>
 <script>
 (function () {
   'use strict';
@@ -500,6 +515,23 @@ a{color:var(--primary)}
       '<div class="stack"><button type="button" class="btn' + (on ? ' quiet' : '') + '" id="btnOnline">' + (on ? t('Go offline', 'ऑफ़लाइन हों') : t('Go online', 'ऑनलाइन हों')) + '</button></div>' +
       '<p class="hint">' + t('You can also go online from the Drishti app: Astrologer > Sign in. Keep the app open to receive chats and calls.', 'आप दृष्टि ऐप से भी ऑनलाइन हो सकते हैं: ज्योतिषी > साइन इन। चैट और कॉल पाने के लिए ऐप खुला रखें।') + '</p></div>';
   }
+  function mountHours(me) {
+    var spot = $('#hoursMount');
+    if (!spot || !window.DrishtiHoursEditor) return;
+    window.DrishtiHoursEditor.mount(spot, me.hours, {
+      tr: t, label: me.hours_label, labelHi: me.hours_label_hi,
+      save: function (hours) {
+        clearErr();
+        return call('/api/connect/astro/hours', hours, getToken()).then(function (view) {
+          me.hours = view.hours;
+          me.hours_label = view.hours_label;
+          me.hours_label_hi = view.hours_label_hi;
+          return view;
+        });
+      },
+      onError: function (err) { if (err && err.status === 401) signOut(); else fail(err); },
+    });
+  }
   function renderAccount() {
     var me = cached;
     if (!me) return;
@@ -509,7 +541,9 @@ a{color:var(--primary)}
       '<div class="card"><p>' + esc(statusText(me)) + '</p></div>';
     if (me.status === 'approved' || me.status === 'pending') html += planCard(me);
     if (me.status === 'approved') html += onlineCard(me);
+    if (me.status === 'approved' || me.status === 'pending') html += '<div id="hoursMount"></div>';
     box.innerHTML = html;
+    mountHours(me);
     var token = getToken();
     function bind(id, fn) { var el = $('#' + id); if (el) el.onclick = function () { clearErr(); fn(el); }; }
     bind('btnOut', signOut);
