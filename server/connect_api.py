@@ -246,6 +246,7 @@ class InviteIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     email: str = Field(max_length=200)
     name: str = Field(default="", max_length=80)
+    send_email: bool = True
 
 
 class LoginIn(BaseModel):
@@ -923,7 +924,7 @@ def api_block(body: BlockIn):
 @router.post("/api/connect/admin/invites")
 def api_admin_invite(body: InviteIn, request: Request):
     _admin(request)
-    return _run(lambda: store.create_invite(body.email, body.name))
+    return _run(lambda: store.create_invite(body.email, body.name, body.send_email))
 
 
 @router.get("/api/connect/admin/invites")

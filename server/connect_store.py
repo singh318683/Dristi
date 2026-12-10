@@ -836,7 +836,7 @@ def check_invite(email: str, code: str, client_ip: str = "") -> dict:
     raise error
 
 
-def create_invite(email: str, name: str = "") -> dict:
+def create_invite(email: str, name: str = "", send_email: bool = True) -> dict:
     email = _valid_invite_email(email)
     if not email:
         raise ConnectError("bad_email", 400)
@@ -870,10 +870,11 @@ def create_invite(email: str, name: str = "") -> dict:
             "select " + ", ".join(_INVITE_COLS) + " from ac_invite where id=?", (invite_id,)).fetchone())
     subject, text = alerts.invite_letter(name, email, code, INVITE_DAYS)
     sent = False
-    try:
-        sent = alerts.send(subject, text, to=email, default_from=alerts.DEFAULT_TO, reply_to=alerts.DEFAULT_TO, wait=alerts.APPROVAL_WAIT) if alerts.configured() else False
-    except Exception:  # noqa: BLE001 - the admin still needs the code on screen
-        sent = False
+    if send_email:
+        try:
+            sent = alerts.send(subject, text, to=email, default_from=alerts.DEFAULT_TO, reply_to=alerts.DEFAULT_TO, wait=alerts.APPROVAL_WAIT) if alerts.configured() else False
+        except Exception:  # noqa: BLE001 - the admin still needs the code on screen
+            sent = False
     view = _invite_public(row)
     view["email_subject"] = subject
     view["email_text"] = text

@@ -2304,6 +2304,7 @@
       <p class="sub">${tr('The code works only for the email you type here.', 'कोड केवल उसी ईमेल पर काम करता है जिसे आप यहाँ लिखते हैं।')}</p>
       <input class="input" id="invEmail" type="email" autocomplete="off" aria-label="${tr('Email', 'ईमेल')}" placeholder="${tr('Email', 'ईमेल')}">
       <input class="input" id="invName" autocomplete="off" aria-label="${tr('Name (optional)', 'नाम (वैकल्पिक)')}" placeholder="${tr('Name (optional)', 'नाम (वैकल्पिक)')}">
+      <label class="agree"><input type="checkbox" id="invCodeOnly" checked> <span>${tr("Create code only — don't email it", 'केवल कोड बनाएँ — ईमेल न भेजें')}</span></label>
       <button class="btn" type="submit">${tr('Create invite', 'आमंत्रण बनाएँ')}</button>
       <div id="inviteResult">${lastInviteHtml()}</div>
     </form>
@@ -2370,12 +2371,13 @@
       e.preventDefault();
       const email = ($('#invEmail').value || '').trim();
       const name = ($('#invName').value || '').trim();
+      const codeOnly = $('#invCodeOnly') ? $('#invCodeOnly').checked : true;
       if (email.indexOf('@') < 1) {
         showErr(new Error(tr('Enter a valid email address.', 'सही ईमेल पता डालें।')));
         return;
       }
       try {
-        lastInvite = await api('/api/connect/admin/invites', {email: email, name: name}, token);
+        lastInvite = await api('/api/connect/admin/invites', {email: email, name: name, send_email: !codeOnly}, token);
         render();
       } catch (err) { showErr(err); }
     };

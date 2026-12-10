@@ -109,6 +109,34 @@ def test_admin_creates_a_short_code_a_link_and_the_email(client, smtp):
     assert "verify_hash" not in str(listed)
 
 
+def test_code_only_skips_the_email_and_sending_still_works(client, smtp):
+    quiet = client.post("/api/connect/admin/invites", headers=ADMIN, json={
+        "email": "quiet@example.com", "name": "Quiet", "send_email": False,
+    })
+    assert quiet.status_code == 200, quiet.text
+    held = quiet.json()
+    assert held["email_sent"] is False
+    assert re.fullmatch(r"DRS-\d{4}", held["code"])
+    assert held["link"] == "https://drishti.ikshana-solutions.com/join?code=" + held["code"]
+    assert held["code"] in held["email_text"] and "quiet@example.com" in held["email_text"]
+    assert smtp.sent == []
+    opened = client.post("/api/connect/invite/check", json={"email": "quiet@example.com", "code": held["code"]})
+    assert opened.status_code == 200 and opened.json()["ok"] is True
+
+    sent = client.post("/api/connect/admin/invites", headers=ADMIN, json={
+        "email": "loud@example.com", "name": "Loud", "send_email": True,
+    })
+    assert sent.status_code == 200 and sent.json()["email_sent"] is True
+    assert len(smtp.sent) == 1
+    assert smtp.sent[0]["To"] == "loud@example.com"
+    assert sent.json()["code"] in text_of(smtp.sent[0])
+
+    js = open(os.path.join(os.path.dirname(__file__), "..", "web", "connect.js"), encoding="utf-8").read()
+    assert 'id="invCodeOnly" checked' in js
+    assert "Create code only — don't email it" in js
+    assert "send_email: !codeOnly" in js
+
+
 def test_the_code_unlocks_the_form_without_a_link(client):
     got = create(client)
     typed = " " + got["code"].lower().replace("-", " ") + " "
