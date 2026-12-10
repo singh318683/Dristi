@@ -586,6 +586,12 @@ body.app-fit .sheet-bg.connect-live{bottom:calc(56px + env(safe-area-inset-botto
 #planPicker .btn,#paidPlans .btn{margin-bottom:8px}
 .portal .card{margin-bottom:12px}
 .admin-acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.admin-h{margin:22px 0 8px}
+.admin-ratings{margin:0 0 12px;padding-left:18px}
+.connect-stars{display:flex;justify-content:center;gap:6px;margin:14px 0 4px}
+.connect-stars button{min-width:48px;min-height:48px;border:0;background:none;font-size:36px;line-height:1;color:var(--line-strong);cursor:pointer}
+.connect-stars button.on{color:var(--primary)}
+.connect-stars-note{text-align:center;min-height:1.4em}
 .bub.ai{cursor:pointer}
 .read-open{display:inline-flex;align-items:center;margin-top:8px;min-height:36px;padding:0;border:0;background:none;color:var(--on-tint);font-weight:700;font-size:13px}
 @keyframes sheetRise{from{transform:translateY(110%)}to{transform:none}}
@@ -844,7 +850,7 @@ window.GITA_VERSES = window.__GITA_INJECTED__ || null;
 <div id="root"></div>
 <div id="sheet" class="sheet-bg" hidden></div>
 <div id="toast" class="toast" role="status" hidden></div>
-<script src="birthpicker.js?v=drishti-v58"></script>
+<script src="birthpicker.js?v=drishti-v59"></script>
 <script>
 'use strict';
 // ------------------------------------------------------------------ config
@@ -3254,6 +3260,6 @@ window.shareGitaCard = () => shareCard('gita');
   maybeShowRate();
 })();
 </script>
-<script src="connect.js?v=drishti-v58"></script>
+<script src="connect.js?v=drishti-v59"></script>
 </body>
 </html>
