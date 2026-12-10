@@ -1330,6 +1330,13 @@
   function nativeShell() {
     try { return typeof inIosApp === 'function' && inIosApp(); } catch (e) { return false; }
   }
+  // Same names as main. This iOS site has no Android shell, so appShellName() is 'ios' or ''.
+  function appShellName() {
+    return nativeShell() ? 'ios' : '';
+  }
+  function androidShell() {
+    return false;
+  }
   function listingInactive(money) {
     const status = String((money && money.plan_status) || 'none');
     return status === 'none' || status === 'canceled' || status === '';
