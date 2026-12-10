@@ -2465,7 +2465,8 @@ def test_app_shells_behave_as_before_with_the_join_page_endpoints(client, monkey
 def test_join_page_markup_has_sign_in_and_plan_and_a_closed_script(client):
     page = client.get("/join").text
     close = "<" + "/script>"
-    assert page.count("<script>") == 1 and page.count(close) == 1 and "<\\/" + "script>" not in page
+    assert page.count("<script>") == 1 and page.count(close) == page.count("<script") == 2 and "<\\/" + "script>" not in page
+    assert '<script src="/hours-editor.js?v=' in page and "/api/connect/astro/hours" in page
     for needle in ("Already applied? Sign in", "/api/connect/astro/login", "/api/connect/astro/me", "/api/connect/astro/trial",
                    "/api/connect/astro/plan?return_to=join", "/api/connect/astro/portal?return_to=join",
                    "/api/connect/astro/online", "/api/connect/astro/password", "We'll email you once you're approved"):

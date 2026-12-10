@@ -14,6 +14,7 @@ import connect_paypal
 import connect_store as store
 import connect_stripe
 import db
+import push
 
 APP_SHELLS = ("ios", "android")
 # Server-to-server and admin calls carry no app shell header. They are never
@@ -32,6 +33,7 @@ _BROWSER_ASTROLOGER_PATHS = frozenset({
     "/api/connect/astro/password",
     "/api/connect/astro/me",
     "/api/connect/astro/online",
+    "/api/connect/astro/hours",
     "/api/connect/astro/trial",
     "/api/connect/astro/plan",
     "/api/connect/astro/portal",
@@ -335,12 +337,57 @@ class DemoCodeIn(BaseModel):
 
 
 @router.get("/api/connect/astrologers")
-def api_list(device: str):
+def api_list(device: str, tz: str = ""):
+    """Online astrologers, plus this device's favourites (online or not). tz is the
+    customer's IANA time zone, so usual hours read in their own time."""
     _gate()
     return {
-        "astrologers": _run(lambda: store.list_astrologers(device)),
+        "astrologers": _run(lambda: store.list_astrologers(device, tz)),
+        "favorites": _run(lambda: store.favorite_astrologers(device, tz)),
         "demo_code": store.demo_code_configured(),
     }
+
+
+class FavoriteIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    device: str
+    astrologer_id: str
+    favorite: bool
+
+
+class NotifyIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    device: str
+    astrologer_id: str
+    notify: bool
+
+
+class PushTokenIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    device: str
+    platform: Literal["android", "ios"]
+    token: str = ""
+    lang: str = "en"
+
+
+@router.post("/api/connect/favorites")
+def api_favorite(body: FavoriteIn):
+    _gate()
+    return _run(lambda: store.set_favorite(body.device, body.astrologer_id, body.favorite))
+
+
+@router.post("/api/connect/notify")
+def api_notify(body: NotifyIn):
+    _gate()
+    return _run(lambda: store.set_notify(body.device, body.astrologer_id, body.notify))
+
+
+@router.post("/api/connect/push/register")
+def api_push_register(body: PushTokenIn):
+    """The iOS and Android apps send their push token here. Nothing is sent until the
+    FCM or APNs env vars are set on the server."""
+    _gate()
+    return _run(lambda: store.register_push(body.device, body.platform, body.token, body.lang))
 
 
 @router.post("/api/connect/demo/unlock")
@@ -394,11 +441,48 @@ def api_rate(body: RateIn, request: Request):
     return _run(lambda: store.set_rate(astro_id, body.rate_cents))
 
 
+def _push_throttle_hours() -> float:
+    try:
+        return max(0.0, float(os.environ.get("PUSH_THROTTLE_HOURS") or "3"))
+    except ValueError:
+        return 3.0
+
+
+def _announce_online(astro_id: str) -> None:
+    """Tell subscribed devices. Never raises, and waits at most push.WAIT_LIMIT seconds."""
+    try:
+        platforms = push.ready_platforms()
+        if not platforms:
+            return
+        targets = store.claim_online_pushes(astro_id, platforms, _push_throttle_hours())
+        if targets:
+            push.notify_online(astro_id, store.astro_name(astro_id), targets, on_gone=store.drop_push_token)
+    except Exception:  # noqa: BLE001 - notifications must never break going online
+        push.log.warning("online notifications skipped")
+
+
 @router.post("/api/connect/astro/online")
 def api_online(body: OnlineIn, request: Request):
     _gate()
     astro_id = _astro_id(request)
-    return _run(lambda: store.set_online(astro_id, body.online))
+    was_online = store.is_online(astro_id) if body.online else True
+    result = _run(lambda: store.set_online(astro_id, body.online))
+    if body.online and not was_online and result.get("online"):
+        _announce_online(astro_id)
+    return result
+
+
+class HoursIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tz: str = "Asia/Kolkata"
+    days: dict[str, list[list[str]]] = Field(default_factory=dict)
+
+
+@router.post("/api/connect/astro/hours")
+def api_hours(body: HoursIn, request: Request):
+    _gate()
+    astro_id = _astro_id(request)
+    return _run(lambda: store.set_hours(astro_id, {"tz": body.tz, "days": body.days}))
 
 
 @router.get("/api/connect/astro/incoming")
