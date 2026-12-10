@@ -2302,7 +2302,7 @@ def test_web_sign_up_works_when_platforms_is_android_only(client, monkeypatch):
     assert client.get("/api/status").json()["astrologer_connect"] is False
     blocked = client.get("/api/connect/astrologers", params={"device": "d"})
     assert blocked.status_code == 404 and blocked.json()["detail"] == "connect_disabled"
-    assert client.post("/api/connect/astro/login", json={"email": "join@example.com", "password": "correct-horse"}).status_code == 404
+    assert client.get("/api/connect/astro/live").status_code == 404
     # The standalone web page can apply.
     created = client.post("/api/connect/apply", json=JOIN_APPLICATION)
     assert created.status_code == 200, created.text
@@ -2318,3 +2318,142 @@ def test_web_sign_up_still_needs_the_feature_on(client, monkeypatch):
     monkeypatch.setenv("ASTROLOGER_CONNECT_PLATFORMS", "android")
     monkeypatch.delenv("ASTROLOGER_CONNECT_ENABLED", raising=False)
     assert client.post("/api/connect/apply", json=JOIN_APPLICATION).status_code == 404
+
+
+# ----------------------------------- /join sign-in and plan from a browser ----
+def _browser_apply_and_approve(client, email="join@example.com"):
+    created = client.post("/api/connect/apply", json={**JOIN_APPLICATION, "email": email})
+    assert created.status_code == 200, created.text
+    astro_id = created.json()["id"]
+    return astro_id
+
+
+def test_browser_can_sign_in_and_manage_the_plan_when_platforms_is_android(client, monkeypatch):
+    monkeypatch.setenv("ASTROLOGER_CONNECT_PLATFORMS", "android")
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_join")
+    monkeypatch.setenv("STRIPE_PRICE_PROVIDER_MONTHLY", "price_month")
+    monkeypatch.setenv("STRIPE_PRICE_PROVIDER_YEARLY", "price_year")
+    monkeypatch.setenv("APP_PUBLIC_URL", "https://dristi-six.vercel.app")
+    seen = {}
+    monkeypatch.setattr(connect_stripe, "create_customer", lambda *a, **k: {"id": "cus_join"})
+
+    def checkout(secret, price, customer, success, cancel, astro_id, trial_days):
+        seen["checkout"] = (price, customer, success, cancel, trial_days)
+        return {"url": "https://checkout.stripe.test/c"}
+
+    def portal(secret, customer, return_url):
+        seen["portal"] = (customer, return_url)
+        return {"url": "https://billing.stripe.test/p"}
+
+    monkeypatch.setattr(connect_stripe, "create_checkout", checkout)
+    monkeypatch.setattr(connect_stripe, "create_portal", portal)
+
+    astro_id = _browser_apply_and_approve(client)
+    login = client.post("/api/connect/astro/login", json={"email": "join@example.com", "password": "correct-horse"})
+    assert login.status_code == 200 and login.json()["must_change"] is False
+    token = login.json()["token"]
+    me = client.get("/api/connect/astro/me", headers=auth(token))
+    assert me.status_code == 200
+    body = me.json()
+    assert body["status"] == "pending" and body["plan_status"] == "none" and body["trial_used"] is False
+    assert body["has_billing_account"] is False and body["plans"]["provider_trial_days"] == 90
+    assert body["plans"]["provider_monthly_label"] == "$9.99"
+    # Not approved yet: cannot go online.
+    assert client.post("/api/connect/astro/online", headers=auth(token), json={"online": True}).status_code == 403
+    assert client.post("/api/connect/admin/astrologers/" + astro_id, headers=auth("admin-test-token"), json={"action": "approve"}).status_code == 200
+    # No plan yet: cannot go online.
+    no_plan = client.post("/api/connect/astro/online", headers=auth(token), json={"online": True})
+    assert no_plan.status_code == 402 and no_plan.json()["detail"] == "plan_required"
+    trial = client.post("/api/connect/astro/trial", headers=auth(token))
+    assert trial.status_code == 200 and trial.json()["plan_status"] == "trialing"
+    assert client.post("/api/connect/astro/trial", headers=auth(token)).status_code == 409
+    assert client.post("/api/connect/astro/online", headers=auth(token), json={"online": True}).json() == {"online": True}
+    me = client.get("/api/connect/astro/me", headers=auth(token)).json()
+    assert me["online"] is True and me["plan_status"] == "trialing" and me["renews_at"] and me["trial_used"] is True
+    # Checkout and the billing portal return to /join when asked, and to /#astro otherwise.
+    plan = client.post("/api/connect/astro/plan", params={"return_to": "join"}, headers=auth(token), json={"interval": "month"})
+    assert plan.status_code == 200 and plan.json()["url"] == "https://checkout.stripe.test/c"
+    assert seen["checkout"][2:4] == ("https://dristi-six.vercel.app/join?checkout=done", "https://dristi-six.vercel.app/join")
+    portal_res = client.post("/api/connect/astro/portal", params={"return_to": "join"}, headers=auth(token), json={})
+    assert portal_res.status_code == 200 and seen["portal"] == ("cus_join", "https://dristi-six.vercel.app/join")
+    client.post("/api/connect/astro/plan", headers=auth(token), json={"interval": "year"})
+    assert seen["checkout"][2:4] == ("https://dristi-six.vercel.app/#astro", "https://dristi-six.vercel.app/#astro")
+    assert client.post("/api/connect/astro/plan", params={"return_to": "elsewhere"}, headers=auth(token), json={"interval": "month"}).status_code == 422
+
+
+def test_browser_forced_password_change_works_when_platforms_is_android(client, monkeypatch):
+    monkeypatch.setenv("ASTROLOGER_CONNECT_PLATFORMS", "android")
+    astro_id = _browser_apply_and_approve(client)
+    reset = client.post("/api/connect/admin/astrologers/" + astro_id + "/reset-password", headers=auth("admin-test-token")).json()
+    login = client.post("/api/connect/astro/login", json={"email": "join@example.com", "password": reset["temporary_password"]})
+    assert login.status_code == 200 and login.json()["must_change"] is True
+    token = login.json()["token"]
+    blocked = client.get("/api/connect/astro/me", headers=auth(token))
+    assert blocked.status_code == 409 and blocked.json()["detail"] == "must_change"
+    assert client.post("/api/connect/astro/password", headers=auth(token), json={"password": "short"}).status_code == 400
+    assert client.post("/api/connect/astro/password", headers=auth(token), json={"password": "a-new-password"}).status_code == 200
+    assert client.get("/api/connect/astro/me", headers=auth(token)).status_code == 200
+
+
+def test_browser_still_cannot_reach_customer_or_other_astrologer_endpoints(client, monkeypatch):
+    monkeypatch.setenv("ASTROLOGER_CONNECT_PLATFORMS", "android")
+    _browser_apply_and_approve(client)
+    token = client.post("/api/connect/astro/login", json={"email": "join@example.com", "password": "correct-horse"}).json()["token"]
+    gets = ["/api/connect/astrologers?device=d", "/api/connect/wallet?device=d", "/api/connect/astro/live", "/api/connect/astro/earnings",
+            "/api/connect/astro/incoming", "/api/connect/sessions/x", "/api/connect/sessions/x/messages?device=d&after=0"]
+    posts = ["/api/connect/quote", "/api/connect/sessions", "/api/connect/wallet/intent", "/api/connect/wallet/confirm",
+             "/api/connect/demo/unlock", "/api/connect/demo/credit", "/api/connect/report", "/api/connect/ratings",
+             "/api/connect/block", "/api/connect/account/delete", "/api/connect/astro/delete", "/api/connect/astro/rate",
+             "/api/connect/astro/payout", "/api/connect/astro/stripe", "/api/connect/sessions/x/accept",
+             "/api/connect/sessions/x/messages", "/api/connect/sessions/x/end"]
+    for path in gets:
+        res = client.get(path, headers=auth(token))
+        assert res.status_code == 404 and res.json()["detail"] == "connect_disabled", path
+    for path in posts:
+        res = client.post(path, headers=auth(token), json={})
+        assert res.status_code == 404 and res.json()["detail"] == "connect_disabled", path
+    assert client.get("/api/status").json()["astrologer_connect"] is False
+
+
+def test_app_shells_behave_as_before_with_the_join_page_endpoints(client, monkeypatch):
+    monkeypatch.setenv("ASTROLOGER_CONNECT_PLATFORMS", "android")
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_shell")
+    monkeypatch.setenv("STRIPE_PRICE_PROVIDER_MONTHLY", "price_month")
+    monkeypatch.setenv("APP_PUBLIC_URL", "https://dristi-six.vercel.app")
+
+    def explode(*_args, **_kwargs):
+        raise AssertionError("stripe")
+
+    monkeypatch.setattr(connect_stripe, "create_checkout", explode)
+    monkeypatch.setattr(connect_stripe, "create_portal", explode)
+    _browser_apply_and_approve(client)
+    creds = {"email": "join@example.com", "password": "correct-horse"}
+    # iOS is not on the list: still turned away. Android is on the list: signs in.
+    assert client.post("/api/connect/astro/login", headers=IOS, json=creds).status_code == 404
+    assert client.post("/api/connect/apply", headers=IOS, json={**JOIN_APPLICATION, "email": "i@example.com"}).status_code == 404
+    login = client.post("/api/connect/astro/login", headers=ANDROID, json=creds)
+    assert login.status_code == 200
+    shell = {**auth(login.json()["token"]), **ANDROID}
+    assert client.get("/api/connect/astro/me", headers=shell).status_code == 200
+    for path, body in (("/api/connect/astro/trial", {}), ("/api/connect/astro/plan", {"interval": "month"}), ("/api/connect/astro/portal", {})):
+        for params in ({}, {"return_to": "join"}):
+            res = client.post(path, params=params, headers=shell, json=body)
+            assert res.status_code == 403 and res.json()["detail"] == "plan_not_in_app", path
+    assert client.post("/api/connect/apply", headers=ANDROID, json={**JOIN_APPLICATION, "email": "a@example.com"}).status_code == 403
+    assert client.get("/api/status", headers=ANDROID).json()["astrologer_connect"] is True
+    assert client.get("/api/connect/astrologers", params={"device": "d"}, headers=ANDROID).status_code == 200
+    # With no platform list the iOS app is also refused the plan endpoints.
+    monkeypatch.delenv("ASTROLOGER_CONNECT_PLATFORMS")
+    ios_login = client.post("/api/connect/astro/login", headers=IOS, json=creds)
+    ios = {**auth(ios_login.json()["token"]), **IOS}
+    assert client.post("/api/connect/astro/plan", params={"return_to": "join"}, headers=ios, json={"interval": "month"}).status_code == 403
+
+
+def test_join_page_markup_has_sign_in_and_plan_and_a_closed_script(client):
+    page = client.get("/join").text
+    close = "<" + "/script>"
+    assert page.count("<script>") == 1 and page.count(close) == 1 and "<\\/" + "script>" not in page
+    for needle in ("Already applied? Sign in", "/api/connect/astro/login", "/api/connect/astro/me", "/api/connect/astro/trial",
+                   "/api/connect/astro/plan?return_to=join", "/api/connect/astro/portal?return_to=join",
+                   "/api/connect/astro/online", "/api/connect/astro/password", "We'll email you once you're approved"):
+        assert needle in page, needle

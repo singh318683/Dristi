@@ -25,6 +25,19 @@ _PLATFORM_EXEMPT = (
 )
 
 
+# What /join may call from a plain browser when the platform list leaves "web" out.
+_BROWSER_ASTROLOGER_PATHS = frozenset({
+    "/api/connect/apply",
+    "/api/connect/astro/login",
+    "/api/connect/astro/password",
+    "/api/connect/astro/me",
+    "/api/connect/astro/online",
+    "/api/connect/astro/trial",
+    "/api/connect/astro/plan",
+    "/api/connect/astro/portal",
+})
+
+
 def _flag(name: str) -> bool:
     return (os.environ.get(name) or "").strip().lower() in ("1", "true", "yes", "on")
 
@@ -86,10 +99,11 @@ def _platform_gate(request: Request) -> None:
         return
     if any(path.startswith(prefix) for prefix in _PLATFORM_EXEMPT):
         return
-    # Astrologer sign-up from the standalone web page (/join). A plain browser may
-    # apply even when "web" is not listed; the Android app is still refused by
-    # _refuse_android_signup, and customer-facing endpoints stay limited.
-    if path.rstrip("/") == "/api/connect/apply" and app_shell(request) == "":
+    # The standalone astrologer page (/join). A plain browser (no X-Drishti-Shell) may reach
+    # only these astrologer endpoints even when "web" is not listed. The Android app is still
+    # refused sign-up by _refuse_android_signup, the plan endpoints still refuse every app shell,
+    # and customer-facing endpoints and the astrologers list stay limited.
+    if path.rstrip("/") in _BROWSER_ASTROLOGER_PATHS and app_shell(request) == "":
         return
     if feature_on() and not platform_allowed(request):
         raise HTTPException(404, "connect_disabled")
@@ -365,7 +379,7 @@ def api_password(body: PasswordIn, request: Request):
 def api_me(request: Request):
     _gate()
     astro_id = _astro_id(request)
-    return _run(lambda: store.astro_profile(astro_id))
+    return {**_run(lambda: store.astro_profile(astro_id)), "plans": public_plans()}
 
 
 class RateIn(BaseModel):
@@ -816,6 +830,13 @@ def api_admin_reset(astrologer_id: str, request: Request):
     return _run(lambda: store.reset_astro_password(astrologer_id))
 
 
+def _plan_return_urls(public: str, return_to: str) -> tuple[str, str]:
+    """(success, cancel) for Checkout, and cancel for the billing portal. /join returns to /join."""
+    if return_to == "join":
+        return public + "/join?checkout=done", public + "/join"
+    return public + "/#astro", public + "/#astro"
+
+
 @router.post("/api/connect/astro/trial")
 def api_trial(request: Request):
     _gate()
@@ -825,7 +846,7 @@ def api_trial(request: Request):
 
 
 @router.post("/api/connect/astro/plan")
-def api_plan(body: PlanIn, request: Request):
+def api_plan(body: PlanIn, request: Request, return_to: Literal["app", "join"] = "app"):
     _gate()
     _refuse_native_plan(request)
     astro_id = _astro_id(request)
@@ -849,14 +870,15 @@ def api_plan(body: PlanIn, request: Request):
         store.set_stripe_customer(astro_id, customer)
     trial = 0 if info["trial_used"] else __import__("connect_money").trial_days()
     try:
-        session = connect_stripe.create_checkout(secret, price, customer, public + "/#astro", public + "/#astro", astro_id, trial)
+        success, cancel = _plan_return_urls(public, return_to)
+        session = connect_stripe.create_checkout(secret, price, customer, success, cancel, astro_id, trial)
     except connect_stripe.StripeError as e:
         raise _stripe_error(e) from e
     return {"url": session.get("url") or ""}
 
 
 @router.post("/api/connect/astro/portal")
-def api_portal(request: Request):
+def api_portal(request: Request, return_to: Literal["app", "join"] = "app"):
     _gate()
     _refuse_native_plan(request)
     astro_id = _astro_id(request)
@@ -869,7 +891,7 @@ def api_portal(request: Request):
     if not secret or not public:
         raise HTTPException(503, "stripe_not_configured")
     try:
-        session = connect_stripe.create_portal(secret, info["stripe_customer"], public + "/#astro")
+        session = connect_stripe.create_portal(secret, info["stripe_customer"], _plan_return_urls(public, return_to)[1])
     except connect_stripe.StripeError as e:
         raise _stripe_error(e) from e
     return {"url": session.get("url") or ""}

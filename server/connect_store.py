@@ -1698,14 +1698,21 @@ def astro_profile(astrologer_id: str) -> dict:
     with db.connect() as con:
         ensure(con)
         row = con.execute(
-            "select name, status, online, rate_cents, email from ac_astrologer where id=?",
+            """select name, status, online, rate_cents, email, plan_status, plan_interval, trial_ends, period_end,
+                      stripe_customer, trial_used
+               from ac_astrologer where id=?""",
             (astrologer_id,)).fetchone()
     if not row:
         raise ConnectError("not_found", 404)
     rate = int(row[3] or 0)
+    plan_status = row[5] or "none"
     return {
         "name": row[0], "status": row[1], "online": True if _is_demo(astrologer_id) else bool(row[2]),
         "rate_cents": rate, "rate_label": money.money_label(rate, True), "email": row[4],
+        # Listing plan, for the web page at /join. The apps ignore these fields.
+        "plan_status": plan_status, "plan_interval": row[6] or "",
+        "renews_at": (row[7] if plan_status == "trialing" else row[8]) or "",
+        "has_billing_account": bool(row[9]), "trial_used": bool(int(row[10] or 0)),
     }
 
 
