@@ -5,4 +5,6 @@
     <string name="offline_body">Drishti needs a connection to open your chart. The chart and Acharya both live on the server.</string>
     <string name="offline_body_hi">दृष्टि खोलने के लिए इंटरनेट चाहिए।</string>
     <string name="offline_retry">Try again</string>
+    <string name="push_channel_name">Astrologer online</string>
+    <string name="push_channel_description">When a favourite astrologer comes online</string>
 </resources>

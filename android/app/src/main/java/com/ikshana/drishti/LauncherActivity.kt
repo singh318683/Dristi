@@ -1,8 +1,12 @@
 package com.ikshana.drishti
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.Uri
+import android.os.Build
 import android.util.Log
 import com.google.androidbrowserhelper.trusted.TwaLauncher
 
@@ -40,6 +44,28 @@ class LauncherActivity : com.google.androidbrowserhelper.trusted.LauncherActivit
             if (isFinishing || componentToggleAfterLaunch(error)) return
             openShell()
         }
+    }
+
+    /**
+     * A notification tap or the push hand-off passes its own address (intent data). A plain launch
+     * opens the default address; when Firebase gave this phone a new push token and notifications
+     * are allowed, the token rides along in the fragment (#dpush=...) for the site to register.
+     */
+    override fun getLaunchingUrl(): Uri {
+        val url = super.getLaunchingUrl()
+        if (!BuildConfig.PUSH_ENABLED || intent?.data != null) return url
+        try {
+            val token = PushPrefs.token(this)
+            val allowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            if (allowed && PushPrefs.needsHandoff(this, token)) {
+                PushPrefs.markHandedOff(this, token)
+                return PushPrefs.siteUrl("dpush=" + Uri.encode(token) + "&perm=granted")
+            }
+        } catch (error: Exception) {
+            Log.w(TAG, "Could not attach the push token", error)
+        }
+        return url
     }
 
     override fun getFallbackStrategy(): TwaLauncher.FallbackStrategy {
