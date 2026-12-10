@@ -1964,3 +1964,312 @@ if (!check('example.com', '', {Capacitor: {getPlatform() { return 'ios'; }, isNa
 """
         ran = subprocess.run(["node", "-e", script, os.path.join(root, "web", page)], capture_output=True, text=True)
         assert ran.returncode == 0, (page, ran.returncode, ran.stderr or ran.stdout)
+
+
+# ---- ratings, report visibility, and the report email --------------------------------------
+
+def _finished(client, astro_id, token, device, key):
+    fund(device, "wallet_5", "pi_" + key)
+    sid = client.post("/api/connect/sessions", json={
+        "device": device, "astrologer_id": astro_id, "mode": "chat", "question": "Career?", "idempotency_key": key,
+    }).json()["id"]
+    assert client.post("/api/connect/sessions/" + sid + "/accept", headers=auth(token)).status_code == 200
+    assert client.post("/api/connect/sessions/" + sid + "/end", json={"device": device}).json()["status"] == "ended"
+    return sid
+
+
+def test_one_rating_per_finished_session_from_the_paying_device(client):
+    astro_id, token = seed(client, rate=100)
+    fund("phone-a", "wallet_5", "pi_rate_a")
+    started = client.post("/api/connect/sessions", json={
+        "device": "phone-a", "astrologer_id": astro_id, "mode": "chat", "question": "Career?", "idempotency_key": "rate-a",
+    }).json()["id"]
+    url = "/api/connect/ratings"
+    # Not finished, not accepted: nothing to rate yet.
+    assert client.post(url, json={"device": "phone-a", "session_id": started, "stars": 5}).status_code == 409
+    assert client.post(url, json={"device": "phone-a", "session_id": "nope", "stars": 5}).status_code == 404
+    client.post("/api/connect/sessions/" + started + "/accept", headers=auth(token))
+    client.post("/api/connect/sessions/" + started + "/end", json={"device": "phone-a"})
+    # Wrong device, bad stars, bad types.
+    assert client.post(url, json={"device": "someone-else", "session_id": started, "stars": 5}).status_code == 401
+    assert client.post(url, json={"device": "phone-a", "session_id": started, "stars": 0}).status_code == 422
+    assert client.post(url, json={"device": "phone-a", "session_id": started, "stars": 6}).status_code == 422
+    good = client.post(url, json={"device": "phone-a", "session_id": started, "stars": 4, "comment": "  kind and clear  "})
+    assert good.status_code == 200 and good.json()["stars"] == 4
+    again = client.post(url, json={"device": "phone-a", "session_id": started, "stars": 1})
+    assert again.status_code == 409 and again.json()["detail"] == "already_rated"
+    with db.connect() as con:
+        rows = con.execute("select stars, comment, astrologer_id from ac_rating").fetchall()
+    assert [tuple(r) for r in rows] == [(4, "kind and clear", astro_id)]
+
+
+def test_a_session_that_never_started_cannot_be_rated(client):
+    astro_id, token = seed(client, rate=100)
+    fund("phone-b", "wallet_5", "pi_rate_b")
+    sid = client.post("/api/connect/sessions", json={
+        "device": "phone-b", "astrologer_id": astro_id, "mode": "chat", "question": "Career?", "idempotency_key": "rate-b",
+    }).json()["id"]
+    # The customer cancels while it is still ringing.
+    client.post("/api/connect/sessions/" + sid + "/end", json={"device": "phone-b"})
+    res = client.post("/api/connect/ratings", json={"device": "phone-b", "session_id": sid, "stars": 5})
+    assert res.status_code == 409 and res.json()["detail"] == "not_ratable"
+
+
+def test_comment_is_cut_to_300_characters(client):
+    astro_id, token = seed(client, rate=100)
+    sid = _finished(client, astro_id, token, "phone-c", "rate-c")
+    assert client.post("/api/connect/ratings", json={
+        "device": "phone-c", "session_id": sid, "stars": 2, "comment": "x" * 900}).status_code == 200
+    with db.connect() as con:
+        assert len(con.execute("select comment from ac_rating").fetchone()[0]) == 300
+
+
+def test_card_shows_new_until_three_ratings_then_the_real_average(client):
+    astro_id, token = seed(client, rate=100)
+    stars = [5, 4, 5, 4]
+    for i, value in enumerate(stars):
+        sid = _finished(client, astro_id, token, "phone-r%d" % i, "rate-r%d" % i)
+        assert client.post("/api/connect/ratings", json={"device": "phone-r%d" % i, "session_id": sid, "stars": value}).status_code == 200
+        listing = client.get("/api/connect/astrologers", params={"device": "viewer"}).json()
+        cards = listing["astrologers"] if isinstance(listing, dict) else listing
+        label = cards[0]["rating_label"]
+        if i < 2:
+            assert label == "New", (i, label)
+        elif i == 2:
+            assert label == "4.7 ★ (3)", label
+        else:
+            assert label == "4.5 ★ (4)", label
+    assert cards[0]["rating_count"] == 4 and cards[0]["rating_avg"] == 4.5
+    # The old column is left alone.
+    with db.connect() as con:
+        assert con.execute("select rating_tenths from ac_astrologer where id=?", (astro_id,)).fetchone()[0] == 0
+
+
+def test_rating_label_rounds_half_up_with_integers():
+    assert store.rating_text(2, 10) == "New"
+    assert store.rating_text(3, 14) == "4.7 ★ (3)"
+    assert store.rating_text(8, 37) == "4.6 ★ (8)"
+    assert store.rating_text(4, 17) == "4.3 ★ (4)"
+
+
+def test_account_deletion_anonymizes_ratings_like_reports(client):
+    astro_id, token = seed(client, rate=100)
+    sid = _finished(client, astro_id, token, "phone-del", "rate-del")
+    client.post("/api/connect/ratings", json={"device": "phone-del", "session_id": sid, "stars": 1, "comment": "bad"})
+    client.post("/api/connect/report", json={"device": "phone-del", "astrologer_id": astro_id, "session_id": sid, "reason": "Scam or payment"})
+    assert client.post("/api/connect/account/delete", json={"device": "phone-del"}).status_code == 200
+    with db.connect() as con:
+        assert con.execute("select count(*) from ac_rating where device='phone-del'").fetchone()[0] == 0
+        assert con.execute("select count(*) from ac_rating where device=''").fetchone()[0] == 1
+        assert con.execute("select count(*) from ac_report where device=''").fetchone()[0] == 1
+
+
+def test_admin_sees_reports_newest_first_and_can_mark_them_reviewed(client):
+    astro_id, token = seed(client, rate=100)
+    admin = auth("admin-test-token")
+    assert client.get("/api/connect/admin/reports").status_code == 401
+    assert client.get("/api/connect/admin/ratings").status_code == 401
+    assert client.post("/api/connect/admin/reports/x", json={"reviewed": True}).status_code == 401
+    first = client.post("/api/connect/report", json={"device": "d1", "astrologer_id": astro_id, "session_id": "s1", "reason": "Harassment"}).json()["id"]
+    time.sleep(0.01)
+    second = client.post("/api/connect/report", json={"device": "d2", "astrologer_id": astro_id, "session_id": "s2", "reason": "Scam or payment"}).json()["id"]
+    with db.connect() as con:
+        con.execute("update ac_report set created='2026-12-01T00:00:00+00:00' where id=?", (first,))
+        con.execute("update ac_report set created='2026-12-02T00:00:00+00:00' where id=?", (second,))
+    reports = client.get("/api/connect/admin/reports", headers=admin).json()["reports"]
+    assert [r["id"] for r in reports] == [second, first]
+    assert reports[0]["astrologer_name"] == "Meera Sharma" and reports[0]["reason"] == "Scam or payment"
+    assert reports[0]["session_id"] == "s2" and reports[0]["reviewed"] is False
+    assert "device" not in reports[0]
+    done = client.post("/api/connect/admin/reports/" + second, headers=admin, json={"reviewed": True})
+    assert done.status_code == 200 and done.json()["reviewed"] is True
+    assert client.get("/api/connect/admin/reports", headers=admin).json()["reports"][0]["reviewed"] is True
+    undone = client.post("/api/connect/admin/reports/" + second, headers=admin, json={"reviewed": False})
+    assert undone.json()["reviewed"] is False
+    assert client.post("/api/connect/admin/reports/missing", headers=admin, json={"reviewed": True}).status_code == 404
+
+
+def test_admin_sees_rating_summary_and_low_ratings_with_comments(client):
+    astro_id, token = seed(client, rate=100)
+    admin = auth("admin-test-token")
+    for i, (value, note) in enumerate([(1, "rude"), (2, "too slow"), (5, "great")]):
+        sid = _finished(client, astro_id, token, "phone-s%d" % i, "rate-s%d" % i)
+        assert client.post("/api/connect/ratings", json={"device": "phone-s%d" % i, "session_id": sid, "stars": value, "comment": note}).status_code == 200
+    data = client.get("/api/connect/admin/ratings", headers=admin).json()
+    assert data["summary"] == [{"astrologer_id": astro_id, "astrologer_name": "Meera Sharma", "count": 3, "average": "2.7", "label": "2.7 ★ (3)"}]
+    assert sorted((r["stars"], r["comment"]) for r in data["low"]) == [(1, "rude"), (2, "too slow")]
+    cards = client.get("/api/connect/admin/astrologers", headers=admin).json()["astrologers"]
+    assert cards[0]["rating_label"] == "2.7 ★ (3)"
+
+
+def test_older_database_gets_the_new_table_and_column_without_losing_rows(tmp_path, monkeypatch):
+    monkeypatch.setenv("DRISHTI_DB", str(tmp_path / "old2.db"))
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    import sqlite3
+    raw = sqlite3.connect(tmp_path / "old2.db")
+    raw.execute("create table ac_report(id text primary key, device text not null, astrologer_id text not null, session_id text, reason text not null, created text not null)")
+    raw.execute("insert into ac_report values('rep_old','d','a','s','Harassment','2026-11-30T00:00:00+00:00')")
+    raw.commit()
+    raw.close()
+    with db.connect() as con:
+        store.ensure(con)
+        store.ensure(con)  # safe to run again, as every request does
+        cols = [r[1] for r in con.execute("pragma table_info(ac_report)").fetchall()]
+        old = con.execute("select id, reason, reviewed from ac_report").fetchall()
+        tables = [r[0] for r in con.execute("select name from sqlite_master where type='table'").fetchall()]
+    assert "reviewed" in cols and "ac_rating" in tables
+    assert [tuple(r) for r in old] == [("rep_old", "Harassment", 0)]
+    # Code from the other branch still writes reports with the old column list.
+    with db.connect() as con:
+        con.execute("insert into ac_report(id, device, astrologer_id, session_id, reason, created) values('rep_new','d','a','s','Scam','2026-12-01T00:00:00+00:00')")
+
+
+class _FakeSMTP:
+    sent = []
+    fail = False
+    created_with = []
+
+    def __init__(self, host, port, timeout=None):
+        if _FakeSMTP.fail:
+            raise OSError("smtp down")
+        _FakeSMTP.created_with.append((host, port, timeout))
+        self.logged_in = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def starttls(self):
+        pass
+
+    def login(self, user, password):
+        self.logged_in = (user, password)
+        _FakeSMTP.sent.append(("login", user))
+
+    def send_message(self, msg):
+        _FakeSMTP.sent.append(("mail", msg))
+
+
+def _smtp(monkeypatch, fail=False):
+    import alerts
+    _FakeSMTP.sent = []
+    _FakeSMTP.created_with = []
+    _FakeSMTP.fail = fail
+    monkeypatch.setattr(alerts.smtplib, "SMTP", _FakeSMTP)
+    for name in ("ALERT_SMTP_HOST", "ALERT_SMTP_PORT", "ALERT_SMTP_USER", "ALERT_SMTP_PASSWORD", "ALERT_SMTP_FROM",
+                 "ALERT_EMAIL_TO", "SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM"):
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_report_sends_one_email_to_the_support_inbox(client, monkeypatch):
+    _smtp(monkeypatch)
+    astro_id, token = seed(client, rate=100)
+    monkeypatch.setenv("ALERT_SMTP_HOST", "smtp.gmail.com")
+    monkeypatch.setenv("ALERT_SMTP_USER", "sender@example.com")
+    monkeypatch.setenv("ALERT_SMTP_PASSWORD", "app-password-123")
+    res = client.post("/api/connect/report", json={
+        "device": "device-abcdef123456", "astrologer_id": astro_id, "session_id": "ses_1", "reason": "Sexual content"})
+    assert res.status_code == 200
+    mails = [m for kind, m in _FakeSMTP.sent if kind == "mail"]
+    assert len(mails) == 1
+    msg = mails[0]
+    assert msg["To"] == "info@ikshana-solutions.com" and msg["From"] == "sender@example.com"
+    assert "Meera Sharma" in msg["Subject"]
+    body = msg.get_content()
+    assert "Sexual content" in body and "ses_1" in body and res.json()["id"] in body
+    assert "device-abcdef123456" not in body and "app-password-123" not in body
+    assert _FakeSMTP.created_with == [("smtp.gmail.com", 587, 6)]
+    assert ("login", "sender@example.com") in _FakeSMTP.sent
+
+
+def test_report_email_can_go_elsewhere_and_falls_back_to_the_sign_in_smtp_vars(client, monkeypatch):
+    _smtp(monkeypatch)
+    astro_id, token = seed(client, rate=100)
+    monkeypatch.setenv("SMTP_HOST", "mail.example.com")
+    monkeypatch.setenv("SMTP_PORT", "25")
+    monkeypatch.setenv("ALERT_EMAIL_TO", "owner@example.com")
+    assert client.post("/api/connect/report", json={"device": "d", "astrologer_id": astro_id, "reason": "Harassment"}).status_code == 200
+    mails = [m for kind, m in _FakeSMTP.sent if kind == "mail"]
+    assert len(mails) == 1 and mails[0]["To"] == "owner@example.com"
+    assert _FakeSMTP.created_with == [("mail.example.com", 25, 6)]
+
+
+def test_report_without_smtp_settings_sends_nothing_and_still_saves(client, monkeypatch):
+    _smtp(monkeypatch)
+    astro_id, token = seed(client, rate=100)
+    res = client.post("/api/connect/report", json={"device": "d", "astrologer_id": astro_id, "reason": "Harassment"})
+    assert res.status_code == 200
+    assert _FakeSMTP.sent == [] and _FakeSMTP.created_with == []
+    assert len(client.get("/api/connect/admin/reports", headers=auth("admin-test-token")).json()["reports"]) == 1
+
+
+def test_a_broken_mail_server_never_fails_the_report(client, monkeypatch, caplog):
+    _smtp(monkeypatch, fail=True)
+    astro_id, token = seed(client, rate=100)
+    monkeypatch.setenv("ALERT_SMTP_HOST", "smtp.gmail.com")
+    monkeypatch.setenv("ALERT_SMTP_PASSWORD", "secret-should-not-be-logged")
+    res = client.post("/api/connect/report", json={"device": "d", "astrologer_id": astro_id, "reason": "Harassment"})
+    assert res.status_code == 200
+    assert len(client.get("/api/connect/admin/reports", headers=auth("admin-test-token")).json()["reports"]) == 1
+    assert "secret-should-not-be-logged" not in caplog.text
+
+
+def test_a_hanging_mail_server_cannot_hold_the_report_for_long(client, monkeypatch):
+    import alerts
+    _smtp(monkeypatch)
+    astro_id, token = seed(client, rate=100)
+    monkeypatch.setenv("ALERT_SMTP_HOST", "smtp.gmail.com")
+    monkeypatch.setattr(alerts, "WAIT_LIMIT", 0.3)
+    monkeypatch.setattr(alerts, "_deliver", lambda subject, body: time.sleep(3))
+    started = time.time()
+    assert client.post("/api/connect/report", json={"device": "d", "astrologer_id": astro_id, "reason": "Harassment"}).status_code == 200
+    assert time.time() - started < 2
+
+
+def test_rating_sheet_and_admin_lists_are_in_the_page_with_both_languages():
+    root = os.path.join(os.path.dirname(__file__), "..")
+    connect = open(os.path.join(root, "web", "connect.js"), encoding="utf-8").read()
+    for needle in ("function openRating", "function ratable", "/api/connect/ratings", "function adminReportsHtml",
+                   "function adminRatingsHtml", "/api/connect/admin/reports", "'आपका सत्र कैसा रहा?'", "'छोड़ें'",
+                   "finish({rate: false})", "maxlength=\"300\""):
+        assert needle in connect, needle
+    html = open(os.path.join(root, "web", "index.html"), encoding="utf-8").read()
+    assert ".connect-stars" in html
+
+
+def test_admin_lists_escape_what_customers_typed_and_rating_rules_hold():
+    script = r"""
+const fs = require('fs');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const tr = (en, hi) => en;
+const DEVICE = 'me';
+function grab(name) {
+  const start = src.indexOf('  function ' + name + '(');
+  if (start < 0) process.exit(2);
+  let depth = 0, i = src.indexOf('{', start);
+  for (let j = i; j < src.length; j++) {
+    if (src[j] === '{') depth++;
+    if (src[j] === '}' && --depth === 0) return src.slice(start, j + 1);
+  }
+  process.exit(3);
+}
+eval(['adminWhen', 'adminReportsHtml', 'adminRatingsHtml', 'ratable'].map(grab).join('\n') + '\nglobalThis.t = {adminReportsHtml, adminRatingsHtml, ratable};');
+const bad = '<img src=x onerror=alert(1)>';
+const html = t.adminReportsHtml([{id: 'r1', astrologer_name: bad, astrologer_id: 'a', reason: bad, session_id: bad, created: '2026-12-01T10:00:00+00:00', reviewed: false}])
+  + t.adminRatingsHtml({summary: [{astrologer_name: bad, average: '2.0', count: 3}], low: [{astrologer_name: 'A', stars: 1, comment: bad, session_id: 's', created: '2026-12-01T10:00:00+00:00'}]});
+if (html.indexOf('<img') >= 0) process.exit(4);
+if (html.indexOf('data-review="r1"') < 0 || html.indexOf('Mark as reviewed') < 0) process.exit(5);
+const done = {status: 'ended', started_at: '2026-12-01T10:00:00+00:00', demo: false, end_reason: 'ended', device: 'me', astrologer_id: 'a'};
+if (!t.ratable(done)) process.exit(6);
+if (t.ratable({...done, started_at: null})) process.exit(7);
+if (t.ratable({...done, end_reason: 'unanswered'})) process.exit(8);
+if (t.ratable({...done, demo: true})) process.exit(9);
+if (t.ratable({...done, device: 'other'})) process.exit(10);
+if (t.ratable({...done, status: 'active'})) process.exit(11);
+"""
+    root = os.path.join(os.path.dirname(__file__), "..")
+    ran = subprocess.run(["node", "-e", script, os.path.join(root, "web", "connect.js")], capture_output=True, text=True)
+    assert ran.returncode == 0, (ran.returncode, ran.stderr or ran.stdout)

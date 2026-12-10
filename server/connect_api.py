@@ -280,6 +280,19 @@ class ReportIn(BaseModel):
     reason: str
 
 
+class RatingIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    device: str
+    session_id: str
+    stars: int = Field(ge=1, le=5)
+    comment: str = Field(default="", max_length=1000)
+
+
+class ReviewIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reviewed: bool
+
+
 class BlockIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     device: str
@@ -750,6 +763,12 @@ def api_report(body: ReportIn):
     return _run(lambda: store.report(body.device, body.astrologer_id, body.session_id, body.reason))
 
 
+@router.post("/api/connect/ratings")
+def api_rate(body: RatingIn):
+    _gate()
+    return _run(lambda: store.rate_session(body.device, body.session_id, body.stars, body.comment))
+
+
 @router.post("/api/connect/block")
 def api_block(body: BlockIn):
     _gate()
@@ -760,6 +779,24 @@ def api_block(body: BlockIn):
 def api_admin_list(request: Request):
     _admin(request)
     return {"astrologers": store.admin_list()}
+
+
+@router.get("/api/connect/admin/reports")
+def api_admin_reports(request: Request):
+    _admin(request)
+    return {"reports": store.admin_reports()}
+
+
+@router.post("/api/connect/admin/reports/{report_id}")
+def api_admin_review(report_id: str, body: ReviewIn, request: Request):
+    _admin(request)
+    return _run(lambda: store.admin_review_report(report_id, body.reviewed))
+
+
+@router.get("/api/connect/admin/ratings")
+def api_admin_ratings(request: Request):
+    _admin(request)
+    return store.admin_ratings()
 
 
 @router.post("/api/connect/admin/astrologers/{astrologer_id}")
