@@ -2054,6 +2054,18 @@
       reader.readAsDataURL(file);
     });
   }
+  function adminPhotoUrl(photo) {
+    return /^data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+/=\s]+$/.test(String(photo || ''));
+  }
+  function adminPhotoOpen(src) {
+    const box = document.createElement('div');
+    box.className = 'admin-lightbox';
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
+    box.innerHTML = `<img src="${esc(src)}" alt="">`;
+    box.onclick = () => box.remove();
+    document.body.appendChild(box);
+  }
   function adminActions(status) {
     if (status === 'pending') return [
       {act: 'approve', label: ['Approve', 'स्वीकार'], quiet: false},
@@ -2134,24 +2146,44 @@
     let data;
     try { data = await api('/api/connect/admin/astrologers', null, token); }
     catch (e) { sessionStorage.removeItem('dr-admin-token'); body.innerHTML = `<p>${tr('That token was not accepted.', 'वह टोकन स्वीकार नहीं हुआ।')}</p>`; return; }
-    const astroHtml = (data.astrologers || []).map(a => {
+    const emailLine = `<p class="sub admin-email" id="adminEmail">${data.email_alerts_configured
+      ? tr('Email alerts: configured', 'ईमेल अलर्ट: सेट है')
+      : tr('Email alerts: not configured. Application, approval and report emails are not being sent.', 'ईमेल अलर्ट: सेट नहीं है। आवेदन, स्वीकृति और रिपोर्ट के ईमेल नहीं भेजे जा रहे।')}</p>`;
+    const astroHtml = emailLine + ((data.astrologers || []).map(a => {
       const label = adminStatusLabel(a.status);
       const actions = adminActions(a.status).map(item =>
         `<button type="button" class="btn${item.quiet ? ' quiet' : ''}" data-act="${esc(item.act)}">${tr(item.label[0], item.label[1])}</button>`
       ).join('');
       const reset = a.status === 'removed' ? '' : `<button type="button" class="btn quiet" data-reset="${esc(a.id)}">${tr('Reset password', 'पासवर्ड रीसेट')}</button>`;
-      return `<div class="card" data-id="${esc(a.id)}" data-status="${esc(a.status)}">
-      <b>${esc(a.name)}</b> <span class="${adminPill(a.status)}">${esc(tr(label[0], label[1]))}</span>
-      <p>${esc(a.email)} · ${esc(a.rate_label || '')} · ${esc(a.plan_status || '')}</p>
-      <p>${esc((a.languages || []).join(', '))}</p>
+      const photo = adminPhotoUrl(a.photo)
+        ? `<button type="button" class="admin-photo" data-photo="${esc(a.photo)}" aria-label="${tr('Enlarge photo', 'फ़ोटो बड़ी करें')}"><img src="${esc(a.photo)}" alt=""></button>`
+        : `<div class="admin-photo none" aria-hidden="true">${esc((a.name || '?').slice(0, 1).toUpperCase())}</div>`;
+      const row = (en, hi, value) => value ? `<div class="admin-row"><span>${tr(en, hi)}</span><span>${value}</span></div>` : '';
+      const applied = a.created ? esc(adminWhen(a.created)) + ' UTC' : '';
+      const hours = tr(a.hours_label || '', a.hours_label_hi || a.hours_label || '');
+      return `<div class="card admin-astro" data-id="${esc(a.id)}" data-status="${esc(a.status)}">
+      <div class="admin-head">${photo}<div class="admin-title"><b>${esc(a.name)}</b> <span class="${adminPill(a.status)}">${esc(tr(label[0], label[1]))}</span></div></div>
+      <div class="admin-rows">
+        ${row('Email', 'ईमेल', esc(a.email || ''))}
+        ${row('Rate', 'शुल्क', esc(a.rate_label || ''))}
+        ${row('Plan', 'योजना', `<b>${esc(a.plan_label || a.plan_status || '')}</b>`)}
+        ${row('Specialties', 'विशेषज्ञता', esc((a.specialties || []).join(', ')))}
+        ${row('Languages', 'भाषाएँ', esc((a.languages || []).join(', ')))}
+        ${row('Experience', 'अनुभव', esc(String(a.years == null ? '' : a.years)) + ' ' + tr('years', 'वर्ष'))}
+        ${row('Usual hours', 'सामान्य समय', esc(hours))}
+        ${row('Rating', 'रेटिंग', esc(a.rating_summary || ''))}
+        ${row('Applied', 'आवेदन', applied)}
+      </div>
+      ${a.bio ? `<p class="admin-bio"><b>${tr('Bio', 'परिचय')}</b><br>${esc(a.bio)}</p>` : ''}
       <div class="admin-acts">${actions}${reset}</div>
     </div>`;
-    }).join('') || `<p>${tr('No applications.', 'कोई आवेदन नहीं।')}</p>`;
+    }).join('') || `<p>${tr('No applications.', 'कोई आवेदन नहीं।')}</p>`);
     let reports = [];
     let ratings = {summary: [], low: []};
     try { reports = (await api('/api/connect/admin/reports', null, token)).reports || []; } catch (e) { /* older server: no reports yet */ }
     try { ratings = await api('/api/connect/admin/ratings', null, token); } catch (e) { /* older server: no ratings yet */ }
     body.innerHTML = astroHtml + adminReportsHtml(reports) + adminRatingsHtml(ratings);
+    document.querySelectorAll('#portalBody [data-photo]').forEach(b => b.onclick = () => adminPhotoOpen(b.dataset.photo));
     document.querySelectorAll('#portalBody [data-review]').forEach(b => b.onclick = async () => {
       b.disabled = true;
       try {

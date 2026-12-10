@@ -62,6 +62,11 @@ def smtp(monkeypatch):
     return FakeSMTP
 
 
+def approvals(smtp):
+    """Mails sent to an astrologer about approval (a new application also mails the owner)."""
+    return [m for m in smtp.sent if m["Subject"] == "You're approved on Drishti"]
+
+
 def apply(client, email="meera@example.com", name="Meera Sharma"):
     res = client.post("/api/connect/apply", json={
         "email": email, "password": "correct-horse", "name": name,
@@ -79,8 +84,8 @@ def test_approval_sends_one_email_to_the_astrologer(client, smtp):
     astro_id = apply(client)
     res = decide(client, astro_id, "approve")
     assert res.status_code == 200 and res.json()["status"] == "approved"
-    assert len(smtp.sent) == 1
-    msg = smtp.sent[0]
+    assert len(approvals(smtp)) == 1
+    msg = approvals(smtp)[0]
     assert msg["To"] == "meera@example.com"
     assert msg["From"] == "sender@example.com" or msg["From"] == "info@ikshana-solutions.com"
     assert msg["Reply-To"] == "info@ikshana-solutions.com"
@@ -97,26 +102,26 @@ def test_from_defaults_to_the_support_address_and_follows_alert_smtp_from(client
     astro_id = apply(client)
     monkeypatch.delenv("ALERT_SMTP_USER")
     decide(client, astro_id, "approve")
-    assert smtp.sent[0]["From"] == "info@ikshana-solutions.com"
+    assert approvals(smtp)[0]["From"] == "info@ikshana-solutions.com"
     other = apply(client, "second@example.com", "Second")
     monkeypatch.setenv("ALERT_SMTP_FROM", "team@ikshana-solutions.com")
     decide(client, other, "approve")
-    assert smtp.sent[1]["From"] == "team@ikshana-solutions.com"
+    assert approvals(smtp)[1]["From"] == "team@ikshana-solutions.com"
 
 
 def test_reinstating_a_suspended_astrologer_sends_the_email_again(client, smtp):
     astro_id = apply(client)
     decide(client, astro_id, "approve")
     decide(client, astro_id, "suspend")
-    assert len(smtp.sent) == 1
+    assert len(approvals(smtp)) == 1
     decide(client, astro_id, "approve")
-    assert len(smtp.sent) == 2
+    assert len(approvals(smtp)) == 2
     # Approving someone who is already approved does not send a duplicate.
     decide(client, astro_id, "approve")
-    assert len(smtp.sent) == 2
+    assert len(approvals(smtp)) == 2
     # Suspend and remove send nothing.
     decide(client, astro_id, "remove")
-    assert len(smtp.sent) == 2
+    assert len(approvals(smtp)) == 2
 
 
 def test_nothing_is_sent_when_smtp_is_not_set(client, monkeypatch):

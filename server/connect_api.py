@@ -14,6 +14,7 @@ import connect_paypal
 import connect_store as store
 import connect_stripe
 import db
+import alerts
 import push
 
 APP_SHELLS = ("ios", "android")
@@ -881,7 +882,7 @@ def api_block(body: BlockIn):
 @router.get("/api/connect/admin/astrologers")
 def api_admin_list(request: Request):
     _admin(request)
-    return {"astrologers": store.admin_list()}
+    return {"astrologers": store.admin_list(), "email_alerts_configured": alerts.smtp_ready()}
 
 
 @router.get("/api/connect/admin/reports")
