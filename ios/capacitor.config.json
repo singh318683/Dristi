@@ -11,5 +11,14 @@
     "backgroundColor": "#FAF7F2",
     "allowsInlineMediaPlayback": true,
     "mediaTypesRequiringUserActionForPlayback": []
+  },
+  "plugins": {
+    "PushNotifications": {
+      "presentationOptions": [
+        "badge",
+        "sound",
+        "alert"
+      ]
+    }
   }
 }

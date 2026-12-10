@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 import db
 import connect_demo
 import connect_money as money
+import connect_hours
 import alerts
 
 log = logging.getLogger("drishti.connect")
@@ -168,6 +169,23 @@ def ensure(con) -> None:
             device text primary key,
             created text not null,
             granted_cents int not null default 0)""",
+        """create table if not exists ac_favorite(
+            device text not null,
+            astrologer_id text not null,
+            created text not null,
+            primary key(device, astrologer_id))""",
+        """create table if not exists ac_notify(
+            device text not null,
+            astrologer_id text not null,
+            created text not null,
+            last_sent text,
+            primary key(device, astrologer_id))""",
+        """create table if not exists ac_push_token(
+            device text primary key,
+            platform text not null,
+            token text not null,
+            lang text not null default 'en',
+            updated text not null)""",
     ]
     for stmt in statements:
         con.execute(stmt)
@@ -180,6 +198,9 @@ def ensure(con) -> None:
     _add_column(con, "ac_wallet", "demo_cents", "demo_cents int not null default 0")
     _add_column(con, "ac_astrologer", "demo", "demo int not null default 0")
     _add_column(con, "ac_report", "reviewed", "reviewed int not null default 0")
+    _add_column(con, "ac_astrologer", "hours", "hours text not null default ''")
+    con.execute("create index if not exists ac_notify_astro on ac_notify(astrologer_id)")
+    con.execute("create index if not exists ac_push_token_token on ac_push_token(token)")
     con.execute("create unique index if not exists ac_session_idem on ac_session(device, idem_key)")
     con.execute("create index if not exists ac_message_session on ac_message(session_id, id)")
     con.execute("create index if not exists ac_rating_astro on ac_rating(astrologer_id, created)")
@@ -559,12 +580,25 @@ def _astro_public(row, stats: dict | None = None) -> dict:
     }
 
 
-def list_astrologers(device: str) -> list[dict]:
+def _with_hours(card: dict, hours_text: str | None, viewer_tz: str | None) -> dict:
+    label = connect_hours.summary(connect_hours.load(hours_text), viewer_tz)
+    card["hours_label"] = label["en"]
+    card["hours_label_hi"] = label["hi"]
+    return card
+
+
+def _follows(con, device: str) -> tuple[set, set]:
+    favs = {r[0] for r in con.execute("select astrologer_id from ac_favorite where device=?", (device,)).fetchall()}
+    notes = {r[0] for r in con.execute("select astrologer_id from ac_notify where device=?", (device,)).fetchall()}
+    return favs, notes
+
+
+def list_astrologers(device: str, viewer_tz: str | None = None) -> list[dict]:
     with db.connect() as con:
         ensure(con)
         rows = con.execute(
             """select id, name, specialties, languages, years, rate_cents, rating_tenths, online, status, photo,
-                      plan_status, trial_ends, period_end, grace_until
+                      plan_status, trial_ends, period_end, grace_until, hours
                from ac_astrologer where status='approved' and online=1 and rate_cents>0
                and id not in (select astrologer_id from ac_block where device=?)
                order by name""",
@@ -572,15 +606,187 @@ def list_astrologers(device: str) -> list[dict]:
         moment = now()
         visible = [row for row in rows if row[0] != connect_demo.DEMO_ID and _plan_live(row[10], row[11], row[12], row[13], moment)]
         stats = _rating_stats(con)
-        listed = [_astro_public(row, stats) for row in visible]
+        favs, notes = _follows(con, device)
+        listed = [_with_hours(_astro_public(row, stats), row[14], viewer_tz) for row in visible]
         if _demo_visible(con, device) and not _demo_blocked(con, device):
             demo = _demo_row(con)
             if demo:
-                card = _astro_public(demo, stats)
+                card = _with_hours(_astro_public(demo, stats), "", viewer_tz)
                 card["demo"] = True
                 card["online"] = True
                 listed.append(card)
+    for card in listed:
+        card["favorite"] = card["id"] in favs
+        card["notify"] = card["id"] in notes
     return listed
+
+
+def favorite_astrologers(device: str, viewer_tz: str | None = None) -> list[dict]:
+    """This device's favourites, online or not. Removed, suspended and blocked ones are left out."""
+    device = (device or "").strip()
+    with db.connect() as con:
+        ensure(con)
+        rows = con.execute(
+            """select a.id, a.name, a.specialties, a.languages, a.years, a.rate_cents, a.rating_tenths, a.online,
+                      a.status, a.photo, a.plan_status, a.trial_ends, a.period_end, a.grace_until, a.hours
+               from ac_favorite f join ac_astrologer a on a.id=f.astrologer_id
+               where f.device=? and a.status='approved'
+               and a.id not in (select astrologer_id from ac_block where device=?)
+               order by f.created""",
+            (device, device)).fetchall()
+        demo_ok = _demo_visible(con, device) and not _demo_blocked(con, device)
+        stats = _rating_stats(con)
+        _, notes = _follows(con, device)
+        moment = now()
+        out = []
+        for row in rows:
+            demo = row[0] == connect_demo.DEMO_ID
+            if demo and not demo_ok:
+                continue
+            card = _with_hours(_astro_public(row, stats), row[14], viewer_tz)
+            card["online"] = True if demo else bool(row[7] and int(row[5]) > 0 and _plan_live(row[10], row[11], row[12], row[13], moment))
+            card["favorite"] = True
+            card["notify"] = row[0] in notes
+            if demo:
+                card["demo"] = True
+            out.append(card)
+    return out
+
+
+def _check_device(device: str) -> str:
+    device = (device or "").strip()
+    if not device or len(device) > 200:
+        raise ConnectError("bad_device", 400)
+    return device
+
+
+def _followable(con, device: str, astrologer_id: str) -> None:
+    row = con.execute("select status from ac_astrologer where id=?", (astrologer_id,)).fetchone()
+    if not row or row[0] != "approved":
+        raise ConnectError("unavailable", 404)
+    if astrologer_id == connect_demo.DEMO_ID and not _demo_visible(con, device):
+        raise ConnectError("unavailable", 404)
+
+
+def set_favorite(device: str, astrologer_id: str, favorite: bool) -> dict:
+    """Saving a favourite also turns on "notify me when online". Removing it turns both off."""
+    device = _check_device(device)
+    with db.connect() as con:
+        ensure(con)
+        if favorite:
+            _followable(con, device, astrologer_id)
+            created = _iso()
+            con.execute("insert into ac_favorite(device, astrologer_id, created) values(?,?,?) on conflict(device, astrologer_id) do nothing",
+                        (device, astrologer_id, created))
+            con.execute("insert into ac_notify(device, astrologer_id, created) values(?,?,?) on conflict(device, astrologer_id) do nothing",
+                        (device, astrologer_id, created))
+        else:
+            con.execute("delete from ac_favorite where device=? and astrologer_id=?", (device, astrologer_id))
+            con.execute("delete from ac_notify where device=? and astrologer_id=?", (device, astrologer_id))
+        notify = bool(con.execute("select 1 from ac_notify where device=? and astrologer_id=?",
+                                  (device, astrologer_id)).fetchone())
+    return {"astrologer_id": astrologer_id, "favorite": bool(favorite), "notify": notify}
+
+
+def set_notify(device: str, astrologer_id: str, notify: bool) -> dict:
+    device = _check_device(device)
+    with db.connect() as con:
+        ensure(con)
+        if notify:
+            _followable(con, device, astrologer_id)
+            con.execute("insert into ac_notify(device, astrologer_id, created) values(?,?,?) on conflict(device, astrologer_id) do nothing",
+                        (device, astrologer_id, _iso()))
+        else:
+            con.execute("delete from ac_notify where device=? and astrologer_id=?", (device, astrologer_id))
+    return {"astrologer_id": astrologer_id, "notify": bool(notify)}
+
+
+PUSH_PLATFORMS = ("android", "ios")
+
+
+def register_push(device: str, platform: str, token: str, lang: str = "en") -> dict:
+    """One token per device. An empty token removes it. A token moves with a reinstall."""
+    device = _check_device(device)
+    platform = (platform or "").strip().lower()
+    token = (token or "").strip()
+    if platform not in PUSH_PLATFORMS:
+        raise ConnectError("bad_platform", 400)
+    if len(token) > 4096 or any(c.isspace() for c in token):
+        raise ConnectError("bad_token", 400)
+    lang = "hi" if (lang or "").strip().lower() == "hi" else "en"
+    with db.connect() as con:
+        ensure(con)
+        if not token:
+            con.execute("delete from ac_push_token where device=?", (device,))
+            return {"registered": False}
+        con.execute("delete from ac_push_token where token=? and device<>?", (token, device))
+        con.execute(
+            """insert into ac_push_token(device, platform, token, lang, updated) values(?,?,?,?,?)
+               on conflict(device) do update set platform=excluded.platform, token=excluded.token,
+               lang=excluded.lang, updated=excluded.updated""",
+            (device, platform, token, lang, _iso()))
+    return {"registered": True}
+
+
+def drop_push_token(token: str) -> None:
+    with db.connect() as con:
+        ensure(con)
+        con.execute("delete from ac_push_token where token=?", ((token or "").strip(),))
+
+
+def claim_online_pushes(astrologer_id: str, platforms, throttle_hours: float = 3.0) -> list[dict]:
+    """Devices to tell that this astrologer is online. Marks them sent, so each device
+    hears about one astrologer at most once per throttle window."""
+    platforms = [p for p in (platforms or ()) if p in PUSH_PLATFORMS]
+    if not platforms:
+        return []
+    moment = now()
+    cutoff = _iso(moment - timedelta(hours=throttle_hours))
+    marks = ",".join("?" for _ in platforms)
+    with db.connect() as con:
+        ensure(con)
+        rows = con.execute(
+            f"""select n.device, p.platform, p.token, p.lang from ac_notify n
+                join ac_push_token p on p.device=n.device
+                where n.astrologer_id=? and p.platform in ({marks})
+                and (n.last_sent is null or n.last_sent < ?)
+                and n.device not in (select device from ac_block where astrologer_id=?)""",
+            (astrologer_id, *platforms, cutoff, astrologer_id)).fetchall()
+        stamp = _iso(moment)
+        for row in rows:
+            con.execute("update ac_notify set last_sent=? where device=? and astrologer_id=?",
+                        (stamp, row[0], astrologer_id))
+    return [{"device": r[0], "platform": r[1], "token": r[2], "lang": r[3]} for r in rows]
+
+
+def astro_name(astrologer_id: str) -> str:
+    with db.connect() as con:
+        ensure(con)
+        row = con.execute("select name from ac_astrologer where id=?", (astrologer_id,)).fetchone()
+    return row[0] if row else ""
+
+
+def is_online(astrologer_id: str) -> bool:
+    with db.connect() as con:
+        ensure(con)
+        row = con.execute("select online from ac_astrologer where id=?", (astrologer_id,)).fetchone()
+    return bool(row and row[0])
+
+
+def set_hours(astrologer_id: str, raw) -> dict:
+    protect_demo(astrologer_id)
+    try:
+        hours = connect_hours.normalize(raw)
+    except connect_hours.HoursError as e:
+        raise ConnectError(str(e), 400) from e
+    with db.connect() as con:
+        ensure(con)
+        row = con.execute("select id from ac_astrologer where id=?", (astrologer_id,)).fetchone()
+        if not row:
+            raise ConnectError("not_found", 404)
+        con.execute("update ac_astrologer set hours=? where id=?", (connect_hours.dump(hours), astrologer_id))
+    label = connect_hours.summary(hours)
+    return {"hours": hours, "hours_label": label["en"], "hours_label_hi": label["hi"]}
 
 
 def admin_list() -> list[dict]:
@@ -1497,6 +1703,9 @@ def delete_device(device: str, refund_fn=None) -> dict:
         con.execute("update ac_rating set device='' where device=?", (device,))
         con.execute("update ac_apple_question set device='' where device=?", (device,))
         con.execute("delete from ac_block where device=?", (device,))
+        con.execute("delete from ac_favorite where device=?", (device,))
+        con.execute("delete from ac_notify where device=?", (device,))
+        con.execute("delete from ac_push_token where device=?", (device,))
     return {
         "ok": True,
         "refunded_cents": refunded,
@@ -1689,7 +1898,7 @@ def astro_profile(astrologer_id: str) -> dict:
     with db.connect() as con:
         ensure(con)
         row = con.execute(
-            "select name, status, online, rate_cents, email from ac_astrologer where id=?",
+            "select name, status, online, rate_cents, email, hours from ac_astrologer where id=?",
             (astrologer_id,)).fetchone()
     if not row:
         raise ConnectError("not_found", 404)
@@ -1697,6 +1906,9 @@ def astro_profile(astrologer_id: str) -> dict:
     return {
         "name": row[0], "status": row[1], "online": True if _is_demo(astrologer_id) else bool(row[2]),
         "rate_cents": rate, "rate_label": money.money_label(rate, True), "email": row[4],
+        "hours": connect_hours.load(row[5]),
+        "hours_label": connect_hours.summary(connect_hours.load(row[5]))["en"],
+        "hours_label_hi": connect_hours.summary(connect_hours.load(row[5]))["hi"],
     }
 
 
