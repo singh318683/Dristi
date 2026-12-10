@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import smtplib
 import threading
 from email.message import EmailMessage
@@ -102,6 +103,96 @@ def report_alert(report_id: str, astrologer_name: str, astrologer_id: str, sessi
 
 JOIN_URL = "https://dristi-six.vercel.app/join"
 APPROVAL_WAIT = 4  # seconds an approval waits for the mail at most
+VERIFY_WAIT = 4    # seconds a verification code waits for the mail at most
+
+# Canonical public site. dristi-six.vercel.app keeps working; invite links and the
+# invite-only notice use this origin unless DRISHTI_PUBLIC_URL overrides it.
+# The value is an origin only (no path). A trailing /join is stripped.
+DEFAULT_PUBLIC_URL = "https://drishti.ikshana-solutions.com"
+_ORIGIN = re.compile(r"^https?://[A-Za-z0-9._:-]+$")
+
+
+def public_base() -> str:
+    """Origin used in invite links and the invite-only notice. Never a path."""
+    raw = (os.environ.get("DRISHTI_PUBLIC_URL") or "").strip().rstrip("/")
+    if raw.endswith("/join"):
+        raw = raw[: -len("/join")].rstrip("/")
+    if not raw:
+        return DEFAULT_PUBLIC_URL
+    if "://" not in raw:
+        raw = "https://" + raw
+    if not _ORIGIN.match(raw):
+        return DEFAULT_PUBLIC_URL
+    return raw
+
+
+def join_page_url(code: str = "") -> str:
+    url = public_base() + "/join"
+    if code:
+        url += "?code=" + code
+    return url
+
+
+def invite_letter(name: str, email: str, code: str, days: int = 14) -> tuple[str, str]:
+    """Subject and plain-text body of the invite the admin page also shows."""
+    who = _line(name) or "there"
+    link = join_page_url(code)
+    page = join_page_url()
+    subject = "Your Drishti astrologer invite"
+    body = "\n".join([
+        "Hi " + who + ",",
+        "",
+        "You're invited to apply as a live astrologer on Drishti.",
+        "",
+        "Your invite code is " + code + ".",
+        "It works only for " + _line(email) + ", and it lasts " + str(int(days)) + " days.",
+        "You can open the page as often as you like before you apply.",
+        "",
+        "Enter your email address and this code at:",
+        link,
+        "",
+        "If you would rather not tap a link, open this page and type the code yourself:",
+        page,
+        "",
+        "A forwarded copy of this email will not work for anyone else. The code is locked to the email address above.",
+        "",
+        "Drishti by Ikshana Solutions",
+    ]) + "\n"
+    return subject, body
+
+
+def send_invite(email: str, name: str, code: str, days: int = 14) -> bool:
+    """Mail the invite. Returns False when mail is not configured or the send fails. Never raises."""
+    email = _line(email)
+    if not configured() or "@" not in email:
+        return False
+    subject, body = invite_letter(name, email, code, days)
+    return send(subject, body, to=email, default_from=DEFAULT_TO, reply_to=DEFAULT_TO, wait=APPROVAL_WAIT)
+
+
+def verification_letter(name: str, code: str) -> tuple[str, str]:
+    who = _line(name) or "there"
+    subject = "Your Drishti verification code"
+    body = "\n".join([
+        "Hi " + who + ",",
+        "",
+        "Your Drishti verification code is " + code + ".",
+        "",
+        "Enter this code on the application page to finish signing up. It expires in 15 minutes.",
+        "If you did not ask for it, you can ignore this email.",
+        "",
+        "Drishti by Ikshana Solutions",
+    ]) + "\n"
+    return subject, body
+
+
+def send_verification(email: str, name: str, code: str) -> bool:
+    """Mail the 6-digit code. The code is never logged. Returns False when it was not sent."""
+    email = _line(email)
+    if not configured() or "@" not in email or not code:
+        return False
+    subject, body = verification_letter(name, code)
+    return send(subject, body, to=email, default_from=DEFAULT_TO, reply_to=DEFAULT_TO, wait=VERIFY_WAIT)
 
 
 def approval_email(email: str, name: str) -> bool:

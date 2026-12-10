@@ -30,6 +30,8 @@ _PLATFORM_EXEMPT = (
 # What /join may call from a plain browser when the platform list leaves "web" out.
 _BROWSER_ASTROLOGER_PATHS = frozenset({
     "/api/connect/apply",
+    "/api/connect/invite/check",
+    "/api/connect/invite/config",
     "/api/connect/astro/login",
     "/api/connect/astro/password",
     "/api/connect/astro/me",
@@ -197,6 +199,15 @@ def _refuse_android_signup(request: Request) -> None:
         raise HTTPException(403, "signup_not_in_app")
 
 
+def _client_ip(request: Request) -> str:
+    forwarded = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    if forwarded:
+        return forwarded[:80]
+    if request.client and request.client.host:
+        return request.client.host[:80]
+    return ""
+
+
 def _run(fn):
     try:
         return fn()
@@ -221,6 +232,20 @@ class ApplyIn(BaseModel):
     bio: str = ""
     rate_cents: int
     photo: str = ""
+    invite_code: str = Field(default="", max_length=40)
+    verification_code: str = Field(default="", max_length=12)
+
+
+class InviteCheckIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: str = Field(max_length=200)
+    code: str = Field(default="", max_length=40)
+
+
+class InviteIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: str = Field(max_length=200)
+    name: str = Field(default="", max_length=80)
 
 
 class LoginIn(BaseModel):
@@ -403,11 +428,27 @@ def api_demo_credit(body: DeviceIn):
     return _run(lambda: store.grant_demo_credit(body.device))
 
 
+@router.get("/api/connect/invite/config")
+def api_invite_config():
+    """Public join address. The page and both sites read this so the domain stays configurable."""
+    _gate()
+    return {"join_url": alerts.join_page_url(), "contact": alerts.DEFAULT_TO, "days": store.INVITE_DAYS}
+
+
+@router.post("/api/connect/invite/check")
+def api_invite_check(body: InviteCheckIn, request: Request):
+    """Email plus invite code, typed or taken from the link. Does not consume the invite."""
+    _gate()
+    return _run(lambda: store.check_invite(body.email, body.code, _client_ip(request)))
+
+
 @router.post("/api/connect/apply")
 def api_apply(body: ApplyIn, request: Request):
     _gate()
     _refuse_android_signup(request)
-    return _run(lambda: store.apply_astrologer(body.email, body.password, body.name, body.specialties, body.languages, body.years, body.bio, body.rate_cents, body.photo))
+    return _run(lambda: store.apply_astrologer(
+        body.email, body.password, body.name, body.specialties, body.languages, body.years, body.bio,
+        body.rate_cents, body.photo, body.invite_code, body.verification_code, _client_ip(request)))
 
 
 @router.post("/api/connect/astro/login")
@@ -877,6 +918,24 @@ def api_rate(body: RatingIn):
 def api_block(body: BlockIn):
     _gate()
     return _run(lambda: store.block(body.device, body.astrologer_id))
+
+
+@router.post("/api/connect/admin/invites")
+def api_admin_invite(body: InviteIn, request: Request):
+    _admin(request)
+    return _run(lambda: store.create_invite(body.email, body.name))
+
+
+@router.get("/api/connect/admin/invites")
+def api_admin_invites(request: Request):
+    _admin(request)
+    return {"invites": store.list_invites()}
+
+
+@router.post("/api/connect/admin/invites/{invite_id}/revoke")
+def api_admin_revoke(invite_id: str, request: Request):
+    _admin(request)
+    return _run(lambda: store.revoke_invite(invite_id))
 
 
 @router.get("/api/connect/admin/astrologers")

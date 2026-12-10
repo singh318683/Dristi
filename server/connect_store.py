@@ -10,6 +10,7 @@ import hmac
 import json
 import logging
 import secrets
+import sqlite3
 from datetime import datetime, timedelta, timezone
 
 import db
@@ -186,6 +187,30 @@ def ensure(con) -> None:
             token text not null,
             lang text not null default 'en',
             updated text not null)""",
+        """create table if not exists ac_invite(
+            id text primary key,
+            code text not null,
+            email text not null,
+            name text not null default '',
+            created text not null,
+            expires text not null,
+            opened_at text,
+            applied_at text,
+            revoked_at text,
+            astrologer_id text,
+            verify_hash text not null default '',
+            verify_expires text,
+            verify_attempts int not null default 0,
+            verify_sent_at text)""",
+        f"""create table if not exists ac_invite_attempt(
+            {ident},
+            email text not null default '',
+            code text not null default '',
+            invite_id text not null default '',
+            ip text not null default '',
+            kind text not null,
+            created text not null,
+            ok int not null default 0)""",
     ]
     for stmt in statements:
         con.execute(stmt)
@@ -206,6 +231,12 @@ def ensure(con) -> None:
     con.execute("create index if not exists ac_rating_astro on ac_rating(astrologer_id, created)")
     con.execute("create index if not exists ac_ledger_tx on ac_ledger(tx_id)")
     con.execute("create index if not exists ac_ledger_account on ac_ledger(account, id)")
+    con.execute("create index if not exists ac_invite_code on ac_invite(code, created)")
+    con.execute("create index if not exists ac_invite_email on ac_invite(email, created)")
+    con.execute("create index if not exists ac_invite_attempt_email on ac_invite_attempt(email, kind, created)")
+    con.execute("create index if not exists ac_invite_attempt_code on ac_invite_attempt(code, kind, created)")
+    con.execute("create index if not exists ac_invite_attempt_ip on ac_invite_attempt(ip, kind, created)")
+    con.execute("create index if not exists ac_invite_attempt_invite on ac_invite_attempt(invite_id, kind, created)")
 
 
 def _add_column(con, table: str, column: str, ddl: str) -> None:
@@ -405,10 +436,13 @@ def _json_list(value) -> str:
     return json.dumps(parts[:8])
 
 
-def apply_astrologer(email: str, password: str, name: str, specialties, languages, years: int, bio: str, rate_cents: int, photo: str = "") -> dict:
+def _clean_application(email: str, password: str, name: str, specialties, languages, years: int, bio: str, rate_cents: int, photo: str) -> dict:
     email = (email or "").strip().lower()
     name = (name or "").strip()
-    if "@" not in email or len(password or "") < 8 or len(name) < 2:
+    if "@" not in email or len(password or "") < 8 or len(name) < 2 or " " in email or email.count("@") != 1:
+        raise ConnectError("bad_application", 400)
+    local, domain = email.split("@", 1)
+    if not local or "." not in domain or len(email) > 200:
         raise ConnectError("bad_application", 400)
     years = int(years)
     if years < 0 or years > 80:
@@ -417,28 +451,463 @@ def apply_astrologer(email: str, password: str, name: str, specialties, language
         rate = money.check_rate(rate_cents)
     except money.MoneyError as e:
         raise ConnectError(e.code, 400) from e
-    photo = (photo or "").strip()[:200000]
+    return {
+        "email": email, "password": password, "name": name[:80], "specialties": specialties, "languages": languages,
+        "years": years, "bio": (bio or "")[:500], "rate": rate, "photo": (photo or "").strip()[:200000],
+    }
+
+
+def apply_astrologer(email: str, password: str, name: str, specialties, languages, years: int, bio: str, rate_cents: int,
+                     photo: str = "", invite_code: str = "", verification_code: str = "", client_ip: str = "") -> dict:
+    """Create a pending astrologer, but only for the email an invite was sent to.
+
+    Without a verification code this sends a 6-digit code to that email and does not
+    create an account. The account is created only when the code comes back and matches.
+    """
+    cleaned = _clean_application(email, password, name, specialties, languages, years, bio, rate_cents, photo)
+    raw_code = (invite_code or "").strip()
+    if not raw_code:
+        raise ConnectError("invite_required", 403)
+    code = normalize_invite_code(raw_code)
+    if not code:
+        _note_unlock_failure(cleaned["email"], raw_code[:40], client_ip)
+        raise ConnectError("invite_invalid", 400)
+
+    error = None
+    result = None
+    send_job = None
+    try:
+        with db.connect() as con:
+            ensure(con)
+            if _over_unlock_limit(con, cleaned["email"], code, client_ip):
+                error = ConnectError("too_many_attempts", 429)
+            else:
+                row = _pick_invite(con, code, lock=True)
+                if row is None:
+                    _record_attempt(con, cleaned["email"], code, "unlock", ok=0, ip=client_ip)
+                    error = ConnectError("invite_invalid", 400)
+                elif not _same_text(row["email"], cleaned["email"]):
+                    _record_attempt(con, cleaned["email"], code, "unlock", ok=0, ip=client_ip)
+                    error = ConnectError("invite_mismatch", 400)
+                else:
+                    status = invite_status(row)
+                    if status == "revoked":
+                        error = ConnectError("invite_revoked", 400)
+                    elif status == "expired":
+                        error = ConnectError("invite_expired", 400)
+                    elif status == "applied":
+                        error = ConnectError("invite_used", 409)
+                    elif con.execute("select id from ac_astrologer where email=?", (cleaned["email"],)).fetchone():
+                        error = ConnectError("email_taken", 409)
+                    else:
+                        _mark_opened(con, row)
+                        supplied = _digits(verification_code)
+                        if not supplied:
+                            send_job, result, error = _prepare_verification(con, row, cleaned["name"])
+                        else:
+                            mismatch = _check_verification(con, row, supplied)
+                            if mismatch:
+                                error = mismatch
+                            else:
+                                result = _insert_pending(con, cleaned)
+                                _consume_invite(con, row["id"], result["id"], cleaned["email"])
+    except ConnectError:
+        raise
+    except Exception as err:
+        if _is_unique(err):
+            raise ConnectError("email_taken", 409) from err
+        raise
+    if error:
+        raise error
+    if send_job:
+        if not alerts.send_verification(send_job["email"], send_job["name"], send_job["code"]):
+            with db.connect() as con:
+                ensure(con)
+                con.execute(
+                    "update ac_invite set verify_hash='', verify_expires='', verify_attempts=0 where id=?",
+                    (send_job["invite_id"],))
+            raise ConnectError("verification_unavailable", 503)
+        return {"verification_required": True, "email": cleaned["email"], "already_sent": False}
+    if result and result.get("verification_required"):
+        return result
+    try:
+        alerts.application_email({
+            "name": cleaned["name"], "email": cleaned["email"], "languages": cleaned["languages"],
+            "specialties": cleaned["specialties"], "years": cleaned["years"], "bio": cleaned["bio"],
+            "rate_label": money.money_label(cleaned["rate"], True), "photo": cleaned["photo"],
+            "created": result.get("created", "") if result else "",
+        })
+    except Exception:  # noqa: BLE001 - the email must never undo or fail an application
+        pass
+    if result:
+        result.pop("created", None)
+    return result
+
+
+# Invite codes are short on purpose (DRS-4821). Guessing is limited by the counters
+# below, and an application still needs a code mailed to the invited inbox.
+INVITE_DAYS = 14
+UNLOCK_FAIL_LIMIT = 8
+UNLOCK_CODE_LIMIT = 20
+UNLOCK_IP_LIMIT = 40
+UNLOCK_WINDOW_SECONDS = 15 * 60
+VERIFY_TTL_SECONDS = 15 * 60
+VERIFY_SEND_GAP_SECONDS = 60
+VERIFY_SEND_LIMIT = 5
+VERIFY_SEND_WINDOW_SECONDS = 60 * 60
+VERIFY_ATTEMPT_LIMIT = 5
+VERIFY_FAIL_LIMIT = 10
+VERIFY_FAIL_WINDOW_SECONDS = 60 * 60
+
+_INVITE_COLS = (
+    "id", "code", "email", "name", "created", "expires", "opened_at", "applied_at",
+    "revoked_at", "astrologer_id", "verify_hash", "verify_expires", "verify_attempts", "verify_sent_at",
+)
+
+
+def issue_invite_code() -> str:
+    return f"DRS-{secrets.randbelow(10000):04d}"
+
+
+def issue_verification_code() -> str:
+    return f"{secrets.randbelow(1_000_000):06d}"
+
+
+def normalize_invite_code(raw: str) -> str:
+    text = "".join(ch for ch in (raw or "").upper() if ch.isalnum())
+    if text.startswith("DRS") and len(text) == 7 and text[3:].isdigit():
+        return "DRS-" + text[3:]
+    return ""
+
+
+def _digits(raw: str) -> str:
+    digits = "".join(ch for ch in (raw or "") if ch.isdigit())
+    return digits if len(digits) == 6 else ""
+
+
+def _same_text(left: str, right: str) -> bool:
+    a = (left or "").encode()
+    b = (right or "").encode()
+    if len(a) != len(b):
+        return False
+    return hmac.compare_digest(a, b)
+
+
+def _invite_from_row(row) -> dict:
+    return dict(zip(_INVITE_COLS, row))
+
+
+def invite_status(row: dict, moment: datetime | None = None) -> str:
+    moment = moment or now()
+    if row.get("revoked_at"):
+        return "revoked"
+    if row.get("applied_at") or row.get("astrologer_id"):
+        return "applied"
+    exp = _parse(row.get("expires"))
+    if exp is None or exp <= moment:
+        return "expired"
+    if row.get("opened_at"):
+        return "opened"
+    return "sent"
+
+
+def _invite_public(row: dict) -> dict:
+    status = invite_status(row)
+    return {
+        "id": row["id"],
+        "code": row["code"],
+        "email": row["email"],
+        "name": row["name"],
+        "status": status,
+        "created": row["created"],
+        "expires": row["expires"],
+        "opened_at": row.get("opened_at") or "",
+        "applied_at": row.get("applied_at") or "",
+        "link": alerts.join_page_url(row["code"]),
+    }
+
+
+def _valid_invite_email(email: str) -> str:
+    email = (email or "").strip().lower()
+    if " " in email or email.count("@") != 1 or len(email) > 200:
+        return ""
+    local, domain = email.split("@", 1)
+    if not local or "." not in domain:
+        return ""
+    return email
+
+
+def _hash_verification(code: str, salt: str | None = None) -> str:
+    salt = salt or secrets.token_hex(8)
+    digest = hashlib.sha256(f"{salt}:{code}".encode()).hexdigest()
+    return f"sha256${salt}${digest}"
+
+
+def _verification_matches(code: str, stored: str) -> bool:
+    try:
+        kind, salt, digest = (stored or "").split("$", 2)
+    except ValueError:
+        return False
+    if kind != "sha256" or not salt or len(digest) != 64:
+        return False
+    candidate = _hash_verification(code, salt).split("$", 2)[2]
+    return hmac.compare_digest(candidate, digest)
+
+
+def _is_unique(err: BaseException) -> bool:
+    if isinstance(err, sqlite3.IntegrityError):
+        return True
+    return getattr(err, "sqlstate", None) == "23505" or err.__class__.__name__ == "UniqueViolation"
+
+
+def _count_attempts(con, *, kind: str, seconds: int, email: str = "", code: str = "", ip: str = "", invite_id: str = "",
+                    failures_only: bool = True) -> int:
+    cutoff = _iso(now() - timedelta(seconds=seconds))
+    ok_sql = " and ok=0" if failures_only else ""
+    if email:
+        sql = "select count(*) from ac_invite_attempt where kind=? and email=? and created>?" + ok_sql
+        params = (kind, email, cutoff)
+    elif code:
+        sql = "select count(*) from ac_invite_attempt where kind=? and code=? and created>?" + ok_sql
+        params = (kind, code, cutoff)
+    elif ip:
+        sql = "select count(*) from ac_invite_attempt where kind=? and ip=? and created>?" + ok_sql
+        params = (kind, ip, cutoff)
+    else:
+        sql = "select count(*) from ac_invite_attempt where kind=? and invite_id=? and created>?" + ok_sql
+        params = (kind, invite_id, cutoff)
+    row = con.execute(sql, params).fetchone()
+    return int(row[0] if row else 0)
+
+
+def _record_attempt(con, email: str, code: str, kind: str, *, ok: int = 0, ip: str = "", invite_id: str = "") -> None:
+    cutoff = _iso(now() - timedelta(days=2))
+    con.execute("delete from ac_invite_attempt where created<?", (cutoff,))
+    con.execute(
+        "insert into ac_invite_attempt(email, code, invite_id, ip, kind, created, ok) values(?,?,?,?,?,?,?)",
+        ((email or "")[:200], (code or "")[:40], invite_id or "", (ip or "")[:80], kind, _iso(), 1 if ok else 0))
+
+
+def _over_unlock_limit(con, email: str, code: str, ip: str) -> bool:
+    if _count_attempts(con, kind="unlock", seconds=UNLOCK_WINDOW_SECONDS, email=email) >= UNLOCK_FAIL_LIMIT:
+        return True
+    if code and _count_attempts(con, kind="unlock", seconds=UNLOCK_WINDOW_SECONDS, code=code) >= UNLOCK_CODE_LIMIT:
+        return True
+    if ip and _count_attempts(con, kind="unlock", seconds=UNLOCK_WINDOW_SECONDS, ip=ip) >= UNLOCK_IP_LIMIT:
+        return True
+    return False
+
+
+def _note_unlock_failure(email: str, code: str, ip: str) -> None:
+    """Count a bad code shape. Already-over-limit callers still get the limit error, not a new row."""
+    with db.connect() as con:
+        ensure(con)
+        if _over_unlock_limit(con, email, normalize_invite_code(code) or code[:40], ip):
+            raise ConnectError("too_many_attempts", 429)
+        _record_attempt(con, email, normalize_invite_code(code) or code[:40], "unlock", ip=ip)
+
+
+def _select_invites(con, code: str, lock: bool) -> list[dict]:
+    sql = "select " + ", ".join(_INVITE_COLS) + " from ac_invite where code=? order by created desc"
+    if lock and con.dialect == "postgres":
+        sql += " for update"
+    return [_invite_from_row(row) for row in con.execute(sql, (code,)).fetchall()]
+
+
+def _pick_invite(con, code: str, lock: bool = False) -> dict | None:
+    rows = _select_invites(con, code, lock)
+    for row in rows:
+        if invite_status(row) in ("sent", "opened"):
+            return row
+    return rows[0] if rows else None
+
+
+def _mark_opened(con, row: dict) -> None:
+    if row.get("opened_at"):
+        return
+    stamp = _iso()
+    con.execute("update ac_invite set opened_at=? where id=? and opened_at is null", (stamp, row["id"]))
+    row["opened_at"] = stamp
+
+
+def _insert_pending(con, cleaned: dict) -> dict:
+    astro_id = "astro_" + secrets.token_hex(8)
+    created = _iso()
+    con.execute(
+        """insert into ac_astrologer(id, email, password_hash, name, specialties, languages, years, bio, rate_cents, rating_tenths, photo, status, online, created)
+           values(?,?,?,?,?,?,?,?,?,0,?,'pending',0,?)""",
+        (astro_id, cleaned["email"], hash_password(cleaned["password"]), cleaned["name"], _json_list(cleaned["specialties"]),
+         _json_list(cleaned["languages"]), cleaned["years"], cleaned["bio"], cleaned["rate"], cleaned["photo"], created))
+    return {
+        "id": astro_id, "status": "pending", "rate_cents": cleaned["rate"],
+        "rate_label": money.money_label(cleaned["rate"], True), "created": created,
+    }
+
+
+def _consume_invite(con, invite_id: str, astro_id: str, email: str) -> None:
+    stamp = _iso()
+    con.execute(
+        "update ac_invite set applied_at=?, astrologer_id=?, verify_hash='', verify_expires='', verify_attempts=0 where id=?",
+        (stamp, astro_id, invite_id))
+    con.execute(
+        """update ac_invite set applied_at=?, astrologer_id=?
+           where email=? and id<>? and applied_at is null and revoked_at is null""",
+        (stamp, astro_id, email, invite_id))
+
+
+def _prepare_verification(con, row: dict, name: str):
+    """(send_job or None, result or None, error or None). A new code is mailed only when send_job is set."""
+    if _count_attempts(con, kind="verify_send", seconds=VERIFY_SEND_WINDOW_SECONDS, invite_id=row["id"], failures_only=False) >= VERIFY_SEND_LIMIT:
+        return None, None, ConnectError("too_many_attempts", 429)
+    expires = _parse(row.get("verify_expires"))
+    sent = _parse(row.get("verify_sent_at"))
+    live = bool(row.get("verify_hash")) and expires is not None and expires > now()
+    if live and sent is not None and (now() - sent).total_seconds() < VERIFY_SEND_GAP_SECONDS:
+        return None, {"verification_required": True, "email": row["email"], "already_sent": True}, None
+    code = issue_verification_code()
+    con.execute(
+        "update ac_invite set verify_hash=?, verify_expires=?, verify_attempts=0, verify_sent_at=? where id=?",
+        (_hash_verification(code), _iso(now() + timedelta(seconds=VERIFY_TTL_SECONDS)), _iso(), row["id"]))
+    _record_attempt(con, row["email"], "", "verify_send", ok=1, invite_id=row["id"])
+    return {"invite_id": row["id"], "email": row["email"], "name": name, "code": code}, None, None
+
+
+def _check_verification(con, row: dict, supplied: str):
+    """None when the code matches. A ConnectError when it does not. Writes are committed by the caller."""
+    if _count_attempts(con, kind="verify_fail", seconds=VERIFY_FAIL_WINDOW_SECONDS, invite_id=row["id"]) >= VERIFY_FAIL_LIMIT:
+        return ConnectError("too_many_attempts", 429)
+    expires = _parse(row.get("verify_expires"))
+    if not row.get("verify_hash") or expires is None or expires <= now():
+        return ConnectError("verification_expired", 400)
+    if int(row.get("verify_attempts") or 0) >= VERIFY_ATTEMPT_LIMIT:
+        return ConnectError("verification_locked", 429)
+    if not _verification_matches(supplied, row["verify_hash"]):
+        attempts = int(row.get("verify_attempts") or 0) + 1
+        if attempts >= VERIFY_ATTEMPT_LIMIT:
+            con.execute("update ac_invite set verify_hash='', verify_expires='', verify_attempts=? where id=?", (attempts, row["id"]))
+            _record_attempt(con, row["email"], "", "verify_fail", invite_id=row["id"])
+            return ConnectError("verification_locked", 429)
+        con.execute("update ac_invite set verify_attempts=? where id=?", (attempts, row["id"]))
+        _record_attempt(con, row["email"], "", "verify_fail", invite_id=row["id"])
+        return ConnectError("bad_verification", 400)
+    con.execute("update ac_invite set verify_hash='', verify_expires='', verify_attempts=0 where id=?", (row["id"],))
+    return None
+
+
+def check_invite(email: str, code: str, client_ip: str = "") -> dict:
+    """Confirm email + code and mark the invite opened. Does not consume it."""
+    email = _valid_invite_email(email)
+    if not email:
+        raise ConnectError("bad_application", 400)
+    raw = (code or "").strip()
+    normalized = normalize_invite_code(raw)
+    if not normalized:
+        if raw:
+            _note_unlock_failure(email, raw, client_ip)
+        raise ConnectError("invite_invalid", 400)
+    with db.connect() as con:
+        ensure(con)
+        if _over_unlock_limit(con, email, normalized, client_ip):
+            raise ConnectError("too_many_attempts", 429)
+        row = _pick_invite(con, normalized, lock=True)
+        if row is None:
+            _record_attempt(con, email, normalized, "unlock", ip=client_ip)
+            error = ConnectError("invite_invalid", 400)
+        elif not _same_text(row["email"], email):
+            _record_attempt(con, email, normalized, "unlock", ip=client_ip)
+            error = ConnectError("invite_mismatch", 400)
+        else:
+            error = None
+            status = invite_status(row)
+            if status not in ("sent", "opened"):
+                if con.execute("select id from ac_astrologer where email=?", (email,)).fetchone() and status != "revoked":
+                    error = ConnectError("invite_used", 409)
+                else:
+                    error = {
+                        "revoked": ConnectError("invite_revoked", 400),
+                        "expired": ConnectError("invite_expired", 400),
+                        "applied": ConnectError("invite_used", 409),
+                    }.get(status, ConnectError("invite_invalid", 400))
+            elif con.execute("select id from ac_astrologer where email=?", (email,)).fetchone():
+                error = ConnectError("invite_used", 409)
+            else:
+                _mark_opened(con, row)
+                return {"ok": True, "email": row["email"], "name": row["name"], "expires": row["expires"], "code": row["code"]}
+    raise error
+
+
+def create_invite(email: str, name: str = "") -> dict:
+    email = _valid_invite_email(email)
+    if not email:
+        raise ConnectError("bad_email", 400)
+    name = (name or "").strip()[:80]
     with db.connect() as con:
         ensure(con)
         if con.execute("select id from ac_astrologer where email=?", (email,)).fetchone():
             raise ConnectError("email_taken", 409)
-        astro_id = "astro_" + secrets.token_hex(8)
+        moment = now()
         con.execute(
-            """insert into ac_astrologer(id, email, password_hash, name, specialties, languages, years, bio, rate_cents, rating_tenths, photo, status, online, created)
-               values(?,?,?,?,?,?,?,?,?,0,?,'pending',0,?)""",
-            (astro_id, email, hash_password(password), name[:80], _json_list(specialties), _json_list(languages), years, (bio or "")[:500], rate, photo, _iso()))
-    # After the application is saved. Does nothing without SMTP, never raises, and waits only a few seconds.
+            """update ac_invite set revoked_at=?
+               where email=? and applied_at is null and revoked_at is null and expires>?""",
+            (_iso(moment), email, _iso(moment)))
+        code = ""
+        for _ in range(30):
+            candidate = issue_invite_code()
+            chosen = _pick_invite(con, candidate)
+            if chosen is None or invite_status(chosen) not in ("sent", "opened"):
+                code = candidate
+                break
+        if not code:
+            raise ConnectError("invite_unavailable", 503)
+        invite_id = "inv_" + secrets.token_hex(8)
+        created = _iso(moment)
+        expires = _iso(moment + timedelta(days=INVITE_DAYS))
+        con.execute(
+            """insert into ac_invite(id, code, email, name, created, expires, verify_hash, verify_attempts)
+               values(?,?,?,?,?,?, '', 0)""",
+            (invite_id, code, email, name, created, expires))
+        row = _invite_from_row(con.execute(
+            "select " + ", ".join(_INVITE_COLS) + " from ac_invite where id=?", (invite_id,)).fetchone())
+    subject, text = alerts.invite_letter(name, email, code, INVITE_DAYS)
+    sent = False
     try:
-        with db.connect() as con:
-            created = con.execute("select created from ac_astrologer where id=?", (astro_id,)).fetchone()
-        alerts.application_email({
-            "name": name[:80], "email": email, "languages": languages, "specialties": specialties, "years": years,
-            "bio": (bio or "")[:500], "rate_label": money.money_label(rate, True), "photo": photo,
-            "created": created[0] if created else "",
-        })
-    except Exception:  # noqa: BLE001 - the email must never undo or fail an application
-        pass
-    return {"id": astro_id, "status": "pending", "rate_cents": rate, "rate_label": money.money_label(rate, True)}
+        sent = alerts.send(subject, text, to=email, default_from=alerts.DEFAULT_TO, reply_to=alerts.DEFAULT_TO, wait=alerts.APPROVAL_WAIT) if alerts.configured() else False
+    except Exception:  # noqa: BLE001 - the admin still needs the code on screen
+        sent = False
+    view = _invite_public(row)
+    view["email_subject"] = subject
+    view["email_text"] = text
+    view["email_sent"] = bool(sent)
+    return view
+
+
+def list_invites(limit: int = 100) -> list[dict]:
+    limit = max(1, min(int(limit or 100), 200))
+    with db.connect() as con:
+        ensure(con)
+        rows = con.execute(
+            "select " + ", ".join(_INVITE_COLS) + " from ac_invite order by created desc limit ?",
+            (limit,)).fetchall()
+    return [_invite_public(_invite_from_row(row)) for row in rows]
+
+
+def revoke_invite(invite_id: str) -> dict:
+    invite_id = (invite_id or "").strip()
+    with db.connect() as con:
+        ensure(con)
+        row = con.execute(
+            "select " + ", ".join(_INVITE_COLS) + " from ac_invite where id=?", (invite_id,)).fetchone()
+        if not row:
+            raise ConnectError("not_found", 404)
+        item = _invite_from_row(row)
+        status = invite_status(item)
+        if status == "applied":
+            raise ConnectError("invite_used", 409)
+        if status != "revoked":
+            stamp = _iso()
+            con.execute("update ac_invite set revoked_at=? where id=?", (stamp, invite_id))
+            item["revoked_at"] = stamp
+    return _invite_public(item)
 
 
 def astro_login(email: str, password: str) -> dict:

@@ -5,7 +5,9 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
+sys.path.insert(0, os.path.dirname(__file__))
 import app  # noqa: E402
+from apply_flow import apply_invited  # noqa: E402
 
 ADMIN = {"Authorization": "Bearer admin-test-token"}
 
@@ -23,7 +25,7 @@ def client(tmp_path, monkeypatch):
 
 
 def make(client, email, action=None):
-    res = client.post("/api/connect/apply", json={
+    res = apply_invited(client, {
         "email": email, "password": "correct-horse", "name": "Test Person", "specialties": ["career"],
         "languages": ["Hindi"], "years": 5, "bio": "x", "rate_cents": 100})
     assert res.status_code == 200
