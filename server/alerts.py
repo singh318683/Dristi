@@ -58,7 +58,7 @@ def _deliver(subject: str, body: str, to: str = "", default_from: str = "", repl
 
 
 def send(subject: str, body: str, to: str = "", default_from: str = "", reply_to: str = "",
-         wait: float = WAIT_LIMIT) -> bool:
+         wait: float | None = None) -> bool:
     """Try to send. Returns True only when the mail was handed to the server.
 
     Any error is logged (without the password) and swallowed. The call returns after
@@ -78,7 +78,7 @@ def send(subject: str, body: str, to: str = "", default_from: str = "", reply_to
 
     worker = threading.Thread(target=work, daemon=True)
     worker.start()
-    worker.join(wait)
+    worker.join(WAIT_LIMIT if wait is None else wait)
     return result["ok"]
 
 
@@ -131,3 +131,153 @@ def approval_email(email: str, name: str) -> bool:
     ]) + "\n"
     return send("You're approved on Drishti", body, to=email, default_from=DEFAULT_TO, reply_to=DEFAULT_TO,
                 wait=APPROVAL_WAIT)
+
+
+ADMIN_URL = "https://dristi-six.vercel.app/admin"
+APPLICATION_WAIT = 4     # seconds an application waits for the mail at most
+PHOTO_INLINE_MAX = 150 * 1024  # bytes; a bigger photo is only mentioned
+_PHOTO_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif"}
+
+
+def smtp_ready() -> bool:
+    """True when host, user and password are all set (ALERT_SMTP_* or SMTP_*). Values are never returned."""
+    password = os.environ.get("ALERT_SMTP_PASSWORD") or os.environ.get("SMTP_PASSWORD") or ""
+    return bool(_env("SMTP_HOST") and _env("SMTP_USER") and password.strip())
+
+
+def _zone_time(created: str, zone_name: str, label: str) -> str:
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+    text = str(created or "").strip()
+    try:
+        moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return text or "(unknown)"
+    local = moment.astimezone(ZoneInfo(zone_name))
+    hour = local.strftime("%I").lstrip("0")
+    return local.strftime("%a %d %b %Y, ") + hour + local.strftime(":%M %p ") + label
+
+
+def applied_times(created: str) -> tuple[str, str]:
+    return _zone_time(created, "America/New_York", "ET"), _zone_time(created, "Asia/Kolkata", "IST")
+
+
+def decode_photo(photo: str):
+    """(subtype, bytes) for a data:image/... photo, or None."""
+    import base64
+    text = str(photo or "").strip()
+    if not text.startswith("data:image/") or "," not in text:
+        return None
+    header, encoded = text.split(",", 1)
+    mime = header[5:].split(";", 1)[0].lower()
+    if mime not in _PHOTO_TYPES or ";base64" not in header:
+        return None
+    try:
+        raw = base64.b64decode(encoded, validate=False)
+    except Exception:  # noqa: BLE001
+        return None
+    if not raw:
+        return None
+    return mime.split("/", 1)[1], raw
+
+
+def _deliver_with_photo(subject: str, body: str, to: str, photo_bytes: bytes, subtype: str) -> None:
+    """Plain-text body plus an HTML copy that shows the photo inline (cid)."""
+    import html as html_lib
+    host = _env("SMTP_HOST")
+    port = int(_env("SMTP_PORT") or "587")
+    user = _env("SMTP_USER")
+    password = os.environ.get("ALERT_SMTP_PASSWORD") or os.environ.get("SMTP_PASSWORD") or ""
+    sender = _env("SMTP_FROM") or user or "noreply@localhost"
+    msg = EmailMessage()
+    msg["Subject"] = _line(subject)
+    msg["From"] = sender
+    msg["To"] = to or recipient()
+    msg.set_content(body)
+    q = chr(34)
+    html_body = ("<div style=" + q + "font-family:Arial,sans-serif;white-space:pre-wrap" + q + ">" + html_lib.escape(body)
+                 + "</div><p><img src=" + q + "cid:drishti-photo" + q + " alt=" + q + "Photo" + q
+                 + " style=" + q + "max-width:240px;border-radius:12px" + q + "></p>")
+    msg.add_alternative(html_body, subtype="html")
+    msg.get_payload()[1].add_related(photo_bytes, "image", subtype, cid="<drishti-photo>")
+    with smtplib.SMTP(host, port, timeout=SEND_TIMEOUT) as smtp:
+        if port != 25:
+            smtp.starttls()
+        if user:
+            smtp.login(user, password)
+        smtp.send_message(msg)
+
+
+def send_with_photo(subject: str, body: str, photo: str = "", wait: float | None = None) -> bool:
+    """Like send(), but attaches a small photo. Any error is swallowed; returns after at most "wait" seconds."""
+    if not configured():
+        return False
+    decoded = decode_photo(photo) if photo else None
+    if not decoded or len(decoded[1]) > PHOTO_INLINE_MAX:
+        return send(subject, body, wait=APPLICATION_WAIT if wait is None else wait)
+    result = {"ok": False}
+
+    def work() -> None:
+        try:
+            _deliver_with_photo(subject, body, "", decoded[1], decoded[0])
+            result["ok"] = True
+        except Exception as err:  # noqa: BLE001
+            log.warning("application email failed: %s", type(err).__name__)
+
+    worker = threading.Thread(target=work, daemon=True)
+    worker.start()
+    worker.join(APPLICATION_WAIT if wait is None else wait)
+    return result["ok"]
+
+
+def _join(values) -> str:
+    if isinstance(values, str):
+        try:
+            import json
+            values = json.loads(values or "[]")
+        except ValueError:
+            return _line(values)
+    return ", ".join(_line(v) for v in (values or []) if str(v or "").strip())
+
+
+def application_email(details: dict) -> bool:
+    """Tell the owner about a new astrologer application. Never raises. Does nothing without SMTP."""
+    try:
+        if not configured():
+            return False
+        et, ist = applied_times(details.get("created", ""))
+        photo = details.get("photo") or ""
+        decoded = decode_photo(photo) if photo else None
+        if not photo:
+            photo_line = "Photo: none"
+        elif decoded and len(decoded[1]) <= PHOTO_INLINE_MAX:
+            photo_line = "Photo: attached"
+        else:
+            photo_line = "Photo: photo attached in portal"
+        hours = (details.get("hours_label") or "").strip() or "Not set"
+        rate = details.get("rate_label") or ""
+        lines = [
+            "A new astrologer applied on Drishti.",
+            "",
+            "Name: " + (_line(details.get("name")) or "(none)"),
+            "Email: " + (_line(details.get("email")) or "(none)"),
+            "Languages: " + (_join(details.get("languages")) or "(none)"),
+            "Specialties: " + (_join(details.get("specialties")) or "(none)"),
+            "Years of experience: " + str(details.get("years", "")),
+            "Rate: " + (_line(rate) or "(none)"),
+            "Usual hours: " + _line(hours),
+            photo_line,
+            "Applied: " + et + " / " + ist,
+            "",
+            "Bio:",
+            str(details.get("bio") or "").strip()[:1000] or "(none)",
+            "",
+            "Review and approve it on the admin page: " + ADMIN_URL,
+        ]
+        name = _line(details.get("name")) or "astrologer"
+        return send_with_photo("New Drishti astrologer application: " + name, "\n".join(lines) + "\n", photo)
+    except Exception as err:  # noqa: BLE001 - the email must never fail an application
+        log.warning("application email skipped: %s", type(err).__name__)
+        return False
