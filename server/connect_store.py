@@ -9,6 +9,7 @@ import hashlib
 import hmac
 import json
 import logging
+import os
 import secrets
 from datetime import datetime, timedelta, timezone
 
@@ -22,6 +23,26 @@ log = logging.getLogger("drishti.connect")
 
 PBKDF2_ROUNDS = 50_000
 RING_WAIT_SECONDS = 120
+
+
+def _int_env(name: str, default: int) -> int:
+    raw = (os.environ.get(name) or "").strip()
+    if not raw:
+        return default
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return default
+
+
+def call_free_seconds() -> int:
+    """A call whose two-way audio lasted less than this is free. 0 turns the rule off."""
+    return _int_env("CONNECT_CALL_FREE_SECONDS", 30)
+
+
+def no_media_seconds() -> int:
+    """How long after Accept a call may wait for two-way audio before it ends free."""
+    return _int_env("CONNECT_NO_MEDIA_SECONDS", 60) or 60
 
 
 class ConnectError(Exception):
@@ -199,6 +220,13 @@ def ensure(con) -> None:
     _add_column(con, "ac_astrologer", "demo", "demo int not null default 0")
     _add_column(con, "ac_report", "reviewed", "reviewed int not null default 0")
     _add_column(con, "ac_astrologer", "hours", "hours text not null default ''")
+    _add_column(con, "ac_session", "media_aware", "media_aware int not null default 0")
+    _add_column(con, "ac_session", "user_sent_at", "user_sent_at text")
+    _add_column(con, "ac_session", "astro_sent_at", "astro_sent_at text")
+    _add_column(con, "ac_session", "user_heard_at", "user_heard_at text")
+    _add_column(con, "ac_session", "astro_heard_at", "astro_heard_at text")
+    _add_column(con, "ac_session", "media_at", "media_at text")
+    _add_column(con, "ac_session", "refunded_cents", "refunded_cents int not null default 0")
     con.execute("create index if not exists ac_notify_astro on ac_notify(astrologer_id)")
     con.execute("create index if not exists ac_push_token_token on ac_push_token(token)")
     con.execute("create unique index if not exists ac_session_idem on ac_session(device, idem_key)")
@@ -302,6 +330,8 @@ def _wallet_activity(con, device: str, limit: int = 10) -> list[dict]:
             kind, cents = "charge", -debit
         elif reason == "session_settle" and credit:
             kind, cents = "refund", credit
+        elif reason == "session_refund" and credit:
+            kind, cents = "support_refund", credit
         elif credit:
             kind, cents = "credit", credit
         elif debit:
@@ -1017,12 +1047,12 @@ def session_view(session_id: str, con=None) -> dict:
             raise ConnectError("not_found", 404)
         item = _as_dict(con, row)
         moment = now()
-        started = _parse(item.get("started_at"))
-        elapsed = int((moment - started).total_seconds()) if started and item["status"] == "active" else 0
+        elapsed = _billable_seconds(item, moment)
         if item["status"] == "ended":
             elapsed = 0
-            if item.get("started_at") and item.get("ended_at"):
-                elapsed = max(0, int((_parse(item["ended_at"]) - _parse(item["started_at"])).total_seconds()))
+            begun = _billing_start(item)
+            if begun and item.get("ended_at"):
+                elapsed = max(0, int((_parse(item["ended_at"]) - begun).total_seconds()))
         preview = item["billed_cents"] if item["status"] == "ended" else (
             money.elapsed_cost(item["rate_cents"], elapsed) if item["status"] == "active" else 0)
         net_cents, fee_cents = money.split_gross(preview)
@@ -1046,6 +1076,9 @@ def session_view(session_id: str, con=None) -> dict:
             "hold_cents": item["hold_stripe"] + item["hold_apple"],
             "elapsed_seconds": elapsed,
             "started_at": item.get("started_at") or None,
+            "media_state": _media_state(item),
+            "billing_started_at": item.get("media_at") or None,
+            "refunded_cents": int(item.get("refunded_cents") or 0),
             "cost_cents": preview,
             "cost_label": money.money_label(preview),
             "fee_cents": fee_cents,
@@ -1105,11 +1138,68 @@ def accept_session(session_id: str, astrologer_id: str) -> dict:
         online = con.execute("select online from ac_astrologer where id=?", (astrologer_id,)).fetchone()
         resume = 1 if online and online[0] else 0
         started = _iso()
+        aware = 1 if item["mode"] == "call" else 0
         con.execute(
-            """update ac_session set status='active', started_at=?, user_heartbeat=?, astro_heartbeat=?, resume_online=?
+            """update ac_session set status='active', started_at=?, user_heartbeat=?, astro_heartbeat=?, resume_online=?,
+                      media_aware=?
                where id=? and status='ringing'""",
-            (started, started, started, resume, session_id))
+            (started, started, started, resume, aware, session_id))
         con.execute("update ac_astrologer set online=0 where id=?", (astrologer_id,))
+        return session_view(session_id, con)
+
+
+def _media_gated(item: dict) -> bool:
+    """Calls are billed only from the moment both people can hear each other."""
+    return item["mode"] == "call" and int(item.get("media_aware") or 0) == 1 and item["astrologer_id"] != connect_demo.DEMO_ID
+
+
+def _billing_start(item: dict) -> datetime | None:
+    if _media_gated(item):
+        return _parse(item.get("media_at"))
+    return _parse(item.get("started_at"))
+
+
+def _billable_seconds(item: dict, moment: datetime) -> int:
+    start = _billing_start(item)
+    if not start or item["status"] != "active":
+        return 0
+    return max(0, int((moment - start).total_seconds()))
+
+
+def _media_state(item: dict) -> str:
+    if not _media_gated(item):
+        return "na"
+    return "live" if item.get("media_at") else "pending"
+
+
+def report_media(session_id: str, role: str, device: str | None, astrologer_id: str | None,
+                 sent: bool, heard: bool, blocked: bool) -> dict:
+    """Each side says what it measured: its own microphone is sending, and it is hearing the other side."""
+    with db.connect() as con:
+        ensure(con)
+        row = _session_row(con, session_id)
+        if not row:
+            raise ConnectError("not_found", 404)
+        item = _as_dict(con, row)
+        who = _require_party(con, item, device, astrologer_id)
+        if role not in ("user", "astrologer") or role != who:
+            raise ConnectError("unauthorized", 401)
+        if item["status"] != "active" or not _media_gated(item):
+            return session_view(session_id, con)
+        moment = now()
+        stamp = _iso(moment)
+        prefix = "user" if who == "user" else "astro"
+        if sent and not item.get(prefix + "_sent_at"):
+            con.execute(f"update ac_session set {prefix}_sent_at=? where id=?", (stamp, session_id))
+        if heard and not item.get(prefix + "_heard_at"):
+            con.execute(f"update ac_session set {prefix}_heard_at=? where id=?", (stamp, session_id))
+        item = _as_dict(con, _session_row(con, session_id))
+        if not item.get("media_at"):
+            if blocked:
+                _settle(con, item, moment, "mic_blocked")
+                return session_view(session_id, con)
+            if all(item.get(c) for c in ("user_sent_at", "astro_sent_at", "user_heard_at", "astro_heard_at")):
+                con.execute("update ac_session set media_at=? where id=? and media_at is null", (stamp, session_id))
         return session_view(session_id, con)
 
 
@@ -1154,7 +1244,11 @@ def _tick(con, item: dict, moment: datetime) -> None:
     if item["status"] != "active":
         return
     started = _parse(item["started_at"])
-    elapsed = int((moment - started).total_seconds()) if started else 0
+    if _media_gated(item) and not item.get("media_at") and started:
+        if (moment - started).total_seconds() >= no_media_seconds():
+            _settle(con, item, moment, "no_media")
+            return
+    elapsed = _billable_seconds(item, moment)
     rate = int(item["rate_cents"])
     hold = int(item["hold_stripe"]) + int(item["hold_apple"])
     covered = money.paid_seconds(hold, rate)
@@ -1240,8 +1334,12 @@ def _settle(con, item: dict, moment: datetime, reason: str) -> None:
     if current["astrologer_id"] == connect_demo.DEMO_ID:
         _settle_demo(con, current, moment, reason)
         return
-    started = _parse(current.get("started_at"))
-    elapsed = int((moment - started).total_seconds()) if started and current["status"] == "active" else 0
+    elapsed = _billable_seconds(current, moment)
+    if current["mode"] == "call" and current["status"] == "active":
+        if _media_gated(current) and not current.get("media_at") and reason != "mic_blocked":
+            reason = "no_media"
+        if elapsed < call_free_seconds():
+            elapsed = 0
     rate = int(current["rate_cents"])
     hold_stripe = int(current["hold_stripe"])
     hold_apple = int(current["hold_apple"])
@@ -1622,6 +1720,82 @@ def admin_review_report(report_id: str, reviewed: bool) -> dict:
         if cur.rowcount == 0:
             raise ConnectError("not_found", 404)
     return {"id": report_id, "reviewed": bool(reviewed)}
+
+
+def admin_sessions(limit: int = 60) -> list[dict]:
+    """Newest sessions first, with what was charged, so support can see and refund one."""
+    with db.connect() as con:
+        ensure(con)
+        rows = con.execute(
+            """select s.id, s.created_at, s.device, s.astrologer_id, a.name, s.mode, s.status, s.rate_cents,
+                      s.billed_cents, s.end_reason, s.started_at, s.ended_at, s.media_at, s.media_aware,
+                      s.refunded_cents, e.payout_id
+               from ac_session s
+               left join ac_astrologer a on a.id=s.astrologer_id
+               left join ac_earning e on e.session_id=s.id
+               order by s.created_at desc limit ?""", (int(limit),)).fetchall()
+    out = []
+    for r in rows:
+        started = _parse(r[10])
+        ended = _parse(r[11])
+        talk_from = _parse(r[12]) if (r[5] == "call" and int(r[13] or 0)) else started
+        seconds = int((ended - talk_from).total_seconds()) if talk_from and ended else 0
+        billed = int(r[8] or 0)
+        refunded = int(r[14] or 0)
+        paid_out = bool(r[15]) and r[15] != "forfeited"
+        out.append({
+            "id": r[0], "created": r[1], "device_tail": (r[2] or "")[-6:], "astrologer_id": r[3],
+            "astrologer_name": r[4] or "", "mode": r[5], "status": r[6],
+            "rate_label": money.money_label(int(r[7] or 0), True),
+            "billed_cents": billed, "billed_label": money.money_label(billed),
+            "end_reason": r[9] or "", "seconds": max(0, seconds),
+            "refunded_cents": refunded, "refunded_label": money.money_label(refunded),
+            "paid_out": paid_out,
+            "can_refund": r[6] == "ended" and billed > 0 and refunded == 0 and not paid_out
+                          and r[3] != connect_demo.DEMO_ID,
+        })
+    return out
+
+
+def admin_refund_session(session_id: str) -> dict:
+    """Give a session's whole charge back to the customer's wallet and take it off the astrologer's earnings."""
+    with db.connect() as con:
+        ensure(con)
+        row = _session_row(con, session_id)
+        if not row:
+            raise ConnectError("not_found", 404)
+        item = _as_dict(con, row)
+        if item["astrologer_id"] == connect_demo.DEMO_ID:
+            raise ConnectError("demo_protected", 403)
+        if item["status"] != "ended":
+            raise ConnectError("not_ended", 409)
+        if con.dialect == "postgres":
+            con.execute("select id from ac_session where id=? for update", (session_id,))
+            item = _as_dict(con, _session_row(con, session_id))
+        charge = int(item.get("billed_cents") or 0)
+        if int(item.get("refunded_cents") or 0) > 0:
+            raise ConnectError("already_refunded", 409)
+        if charge <= 0:
+            raise ConnectError("nothing_to_refund", 409)
+        earning = con.execute(
+            "select amount_cents, platform_cents, payout_id from ac_earning where session_id=?",
+            (session_id,)).fetchone()
+        if earning and earning[2] and earning[2] != "forfeited":
+            raise ConnectError("earning_paid_out", 409)
+        astro_cents, platform_cents = (int(earning[0]), int(earning[1])) if earning else money.split_gross(charge)
+        back_stripe = min(int(item["hold_stripe"]), charge)
+        back_apple = charge - back_stripe
+        stripe_cents, apple_cents = _lock_wallet(con, item["device"])
+        _set_wallet(con, item["device"], stripe_cents + back_stripe, apple_cents + back_apple)
+        entries = [(f"wallet:{item['device']}", 0, charge)]
+        if astro_cents:
+            entries.append((f"payable:{item['astrologer_id']}", astro_cents, 0))
+        if platform_cents:
+            entries.append(("revenue:platform", platform_cents, 0))
+        _post(con, "refund-" + session_id, entries, "session_refund", session_id)
+        con.execute("update ac_earning set amount_cents=0, platform_cents=0 where session_id=?", (session_id,))
+        con.execute("update ac_session set refunded_cents=? where id=?", (charge, session_id))
+    return {"id": session_id, "refunded_cents": charge, "refunded_label": money.money_label(charge)}
 
 
 def admin_ratings(limit: int = 100) -> dict:

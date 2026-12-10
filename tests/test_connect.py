@@ -1142,7 +1142,7 @@ def test_voice_joins_only_after_the_call_is_active():
     assert "const enableMic = wasMuted" in connect
     assert "Tap to enable audio" in connect and "आवाज़ चालू करने के लिए टैप करें" in connect
     assert "playsinline" in connect and "connectRemoteAudio" in connect
-    assert "The microphone is blocked." in connect
+    assert "Microphone blocked. Allow it in settings" in connect
     assert "The voice room could not be reached." in connect
     assert "Voice is not set up on the server yet." in connect
     plist = open(os.path.join(os.path.dirname(__file__), "..", "ios", "Info.plist.additions.xml"), encoding="utf-8").read()
@@ -1156,10 +1156,10 @@ let S = {lang: 'en'};
 const tr = (en) => en;
 eval(src.slice(start, end));
 if (voiceErrorText({code: 'call_unavailable'}).indexOf('not set up') < 0) process.exit(2);
-if (voiceErrorText({name: 'NotAllowedError'}).indexOf('microphone is blocked') < 0) process.exit(3);
+if (voiceErrorText({name: 'NotAllowedError'}).indexOf("Microphone blocked") < 0) process.exit(3);
 if (voiceErrorText({code: 'call_not_ready'}).indexOf('Waiting') < 0) process.exit(4);
 if (voiceErrorText(new Error('failed')).indexOf('could not be reached') < 0) process.exit(5);
-if (voiceErrorText(new Error('setMutedState failed due to error')).indexOf('microphone is blocked') < 0) process.exit(6);
+if (voiceErrorText(new Error('setMutedState failed due to error')).indexOf("Microphone blocked") < 0) process.exit(6);
 const micStart = src.indexOf('function localMicLabel');
 const micEnd = src.indexOf('function micDenied');
 eval(src.slice(micStart, micEnd));

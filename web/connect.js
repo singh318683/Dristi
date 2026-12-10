@@ -607,9 +607,16 @@
     const key = crypto.randomUUID ? crypto.randomUUID() : String(Date.now());
     let profile = null;
     try { profile = profileBody(activeProfile()); } catch (e) { profile = null; }
-    const session = await api('/api/connect/sessions', {
-      device: DEVICE, astrologer_id: id, mode: mode, question: lastQuestion(), profile: profile, idempotency_key: key,
-    });
+    if (mode === 'call') await requireMic();
+    let session;
+    try {
+      session = await api('/api/connect/sessions', {
+        device: DEVICE, astrologer_id: id, mode: mode, question: lastQuestion(), profile: profile, idempotency_key: key,
+      });
+    } catch (err) {
+      if (mode === 'call') releasePrimedMic();
+      throw err;
+    }
     if (mode === 'call') openCall(session);
     else openChat(session);
   }
@@ -618,7 +625,8 @@
     if (!session || session.status !== 'active' || !session.started_at) {
       return {time: '00:00', cost: '$0.00', ticking: false};
     }
-    const start = Date.parse(session.started_at);
+    if (session.media_state === 'pending') return {time: '00:00', cost: '$0.00', ticking: false};
+    const start = Date.parse(session.media_state === 'live' && session.billing_started_at ? session.billing_started_at : session.started_at);
     if (isNaN(start)) return {time: '00:00', cost: '$0.00', ticking: false};
     const sec = Math.max(0, Math.floor((now - start) / 1000));
     const mm = String(Math.floor(sec / 60)).padStart(2, '0');
@@ -654,6 +662,14 @@
     syncClock();
     timer = setInterval(() => beat().catch(() => {}), 3000);
   }
+  function mediaEndText(view) {
+    if (view.end_reason === 'mic_blocked') {
+      return tr('Microphone blocked. Allow it in settings, then call again. No charge was made.',
+        'माइक्रोफ़ोन ब्लॉक है। सेटिंग्स में अनुमति दें, फिर दोबारा कॉल करें। कोई शुल्क नहीं लगा।');
+    }
+    return tr('The call ended because sound did not connect both ways. No charge was made.',
+      'कॉल समाप्त हुई क्योंकि आवाज़ दोनों ओर नहीं जुड़ी। कोई शुल्क नहीं लगा।');
+  }
   function paintMeter(view) {
     const fee = $('#connectFee');
     const net = $('#connectNet');
@@ -676,11 +692,15 @@
       paintMeter(view);
       if (view.status === 'ended') {
         stop();
-        if (astro) showAstroSummary(view);
-        else {
+        if (astro) {
+          if (window.toast && (view.end_reason === 'no_media' || view.end_reason === 'mic_blocked')) toast(mediaEndText(view));
+          showAstroSummary(view);
+        } else {
           const missed = view.end_reason === 'unanswered';
+          const silent = view.end_reason === 'no_media' || view.end_reason === 'mic_blocked';
           if (window.toast) toast(missed
             ? tr('No one accepted in time. Your hold was returned.', 'समय पर कोई स्वीकार नहीं किया। होल्ड लौटा दी गई।')
+            : silent ? mediaEndText(view)
             : tr('Session ended', 'सत्र समाप्त') + ' · ' + (view.cost_label || ''));
           if (ratable(view)) openRating(view);
           else closeSheet();
@@ -870,7 +890,7 @@
     if (code === 'call_unavailable') return tr('Voice is not set up on the server yet. Ending still stops the bill.', 'वॉइस सर्वर पर अभी सेट नहीं है। समाप्त करने पर शुल्क रुक जाता है।');
     if (code === 'call_not_ready') return tr('Waiting for the call to start.', 'कॉल शुरू होने की प्रतीक्षा।');
     if (code === 'NotAllowedError' || code === 'PermissionDeniedError' || code === 'SecurityError' || /not allowed|permission|microphone|setMutedState|getUserMedia/i.test(msg)) {
-      return tr('The microphone is blocked. Allow the microphone for Drishti, then try again.', 'माइक्रोफ़ोन ब्लॉक है। दृष्टि के लिए माइक्रोफ़ोन अनुमति दें, फिर कोशिश करें।');
+      return tr('Microphone blocked. Allow it in settings, then try again.', 'माइक्रोफ़ोन ब्लॉक है। सेटिंग्स में अनुमति दें, फिर कोशिश करें।');
     }
     return tr('The voice room could not be reached. Check your connection.', 'वॉइस रूम तक नहीं पहुँच सके। कनेक्शन जाँचें।');
   }
@@ -895,6 +915,22 @@
     }, err => {
       primedMicError = err;
     });
+  }
+  function micBlockedError() {
+    const err = new Error(tr('Microphone blocked. Allow it in settings, then try again. You were not charged.',
+      'माइक्रोफ़ोन ब्लॉक है। सेटिंग्स में अनुमति दें, फिर कोशिश करें। आपसे कोई शुल्क नहीं लिया गया।'));
+    err.code = 'mic_blocked';
+    return err;
+  }
+  // Ask for the microphone before anything is booked or accepted. A refusal stops the call here.
+  async function requireMic() {
+    primeMic();
+    if (primedMicPromise) {
+      try { await primedMicPromise; } catch (e) { /* the error is read below */ }
+    }
+    if (primedMic) return;
+    releasePrimedMic();
+    throw micBlockedError();
   }
   function preloadLiveKit() {
     if (LiveKit) return;
@@ -1084,7 +1120,7 @@
       try {
         if (primedMic) {
           const media = primedMic.getAudioTracks()[0];
-          if (media && media.readyState !== 'ended') {
+          if (media && media.readyState === 'live' && media.muted !== true) {
             const pub = await room.localParticipant.publishTrack(media, {source: 'microphone'});
             if (pub && pub.isMuted && pub.unmute) await pub.unmute();
             primedMic = null;
@@ -1116,6 +1152,124 @@
     const named = mod && mod.RoomEvent && mod.RoomEvent.AudioPlaybackStatusChanged;
     room.on(named || 'audioPlaybackStatusChanged', onPlayback);
   }
+  async function reportMedia(flags) {
+    if (!live) return null;
+    const gen = live.gen;
+    const astro = live.role === 'astrologer';
+    const body = Object.assign({role: astro ? 'astrologer' : 'user', device: astro ? '' : DEVICE, sent: false, heard: false, blocked: false}, flags);
+    const view = await api('/api/connect/sessions/' + live.id + '/media', body, live.token);
+    if (live && live.gen === gen && view && view.status) {
+      live.session = view;
+      syncClock();
+      paintMeter(view);
+      if (view.status === 'ended') beat().catch(() => {});
+    }
+    return view;
+  }
+  function micTrackLive(room) {
+    const person = room && room.localParticipant;
+    let ok = false;
+    if (person && person.trackPublications && person.trackPublications.forEach) {
+      person.trackPublications.forEach(pub => {
+        const track = pub && pub.track;
+        if (!track || track.kind !== 'audio' || pub.isMuted === true) return;
+        const media = track.mediaStreamTrack;
+        if (!media || (media.readyState === 'live' && media.enabled !== false && media.muted !== true)) ok = true;
+      });
+    }
+    return ok;
+  }
+  async function readFlow(room) {
+    const flow = {micLive: micTrackLive(room), sentBytes: null, heardBytes: null, remoteTracks: 0, playbackOk: true};
+    const person = room && room.localParticipant;
+    if (person && person.trackPublications && person.trackPublications.forEach) {
+      const mine = [];
+      person.trackPublications.forEach(pub => { if (pub && pub.track && pub.track.kind === 'audio') mine.push(pub.track); });
+      for (const track of mine) {
+        if (typeof track.getSenderStats !== 'function') continue;
+        try {
+          const stats = await track.getSenderStats();
+          if (stats && typeof stats.bytesSent === 'number') flow.sentBytes = (flow.sentBytes || 0) + stats.bytesSent;
+        } catch (e) { /* stats are best effort */ }
+      }
+    }
+    if (room && room.remoteParticipants && room.remoteParticipants.forEach) {
+      const theirs = [];
+      room.remoteParticipants.forEach(other => {
+        if (!other.trackPublications || !other.trackPublications.forEach) return;
+        other.trackPublications.forEach(pub => {
+          if (pub && pub.track && pub.track.kind === 'audio') theirs.push(pub.track);
+        });
+      });
+      flow.remoteTracks = theirs.length;
+      for (const track of theirs) {
+        if (typeof track.getReceiverStats !== 'function') continue;
+        try {
+          const stats = await track.getReceiverStats();
+          if (stats && typeof stats.bytesReceived === 'number') flow.heardBytes = (flow.heardBytes || 0) + stats.bytesReceived;
+        } catch (e) { /* stats are best effort */ }
+      }
+    }
+    const audio = document.getElementById('connectRemoteAudio');
+    flow.playbackOk = room.canPlaybackAudio !== false && !!audio && !audio.paused && !audio.muted;
+    return flow;
+  }
+  // The clock and the bill start only when this side is sending sound and hearing the other side.
+  function startMediaWatch(room) {
+    if (!live || live.mediaWatch) return;
+    live.mediaWatch = true;
+    const gen = live.gen;
+    const base = {sent: null, heard: null};
+    const told = {sent: false, heard: false};
+    let ticks = 0;
+    const grew = (key, now) => {
+      if (now === null) return null;
+      if (base[key] === null) { base[key] = now; return false; }
+      return now > base[key];
+    };
+    const step = async () => {
+      if (!live || live.gen !== gen) return;
+      if (live.session && live.session.media_state !== 'pending') {
+        if (!live.micFailed) setVoiceNote('');
+        return;
+      }
+      ticks += 1;
+      let flow = null;
+      try { flow = await readFlow(room); } catch (e) { flow = null; }
+      if (!live || live.gen !== gen) return;
+      if (flow) {
+        const sentGrew = grew('sent', flow.sentBytes);
+        const heardGrew = grew('heard', flow.heardBytes);
+        const sent = flow.micLive && (sentGrew === null ? true : sentGrew);
+        const heard = flow.remoteTracks > 0 && flow.playbackOk && (heardGrew === null ? true : heardGrew);
+        if ((sent && !told.sent) || (heard && !told.heard)) {
+          try {
+            await reportMedia({sent: sent, heard: heard});
+            if (sent) told.sent = true;
+            if (heard) told.heard = true;
+          } catch (e) { /* tried again on the next tick */ }
+        }
+        if (ticks >= 8 && live && live.session && live.session.media_state === 'pending') {
+          if (!sent) {
+            setVoiceNote(tr('Your microphone is not sending sound. Make sure it is not muted and that it is allowed in settings.',
+              'आपका माइक्रोफ़ोन आवाज़ नहीं भेज रहा। जाँचें कि वह म्यूट नहीं है और सेटिंग्स में अनुमति है।'));
+          } else if (flow.remoteTracks === 0) {
+            setVoiceNote(tr('Waiting for the other side to connect sound. You are not charged yet.',
+              'दूसरी ओर की आवाज़ जुड़ने की प्रतीक्षा। अभी कोई शुल्क नहीं।'));
+          } else if (!heard) {
+            if (!flow.playbackOk) showTapAudio(room);
+            setVoiceNote(tr('You cannot hear the other side yet. Tap to enable audio and turn up the volume. You are not charged yet.',
+              'आप दूसरी ओर को अभी सुन नहीं पा रहे। आवाज़ चालू करने के लिए टैप करें और वॉल्यूम बढ़ाएँ। अभी कोई शुल्क नहीं।'));
+          }
+        } else if (ticks < 8 && !live.micFailed) {
+          setVoiceNote(tr('Connecting sound. Billing starts only when you can both hear each other.',
+            'आवाज़ जुड़ रही है। शुल्क तभी शुरू होता है जब आप दोनों एक-दूसरे को सुन सकें।'));
+        }
+      }
+      if (ticks < 75) setTimeout(step, 1000);
+    };
+    setTimeout(step, 1000);
+  }
   async function attachVoice(info) {
     const mod = LiveKit || await import('https://cdn.jsdelivr.net/npm/livekit-client@2.9.0/+esm');
     LiveKit = mod;
@@ -1145,9 +1299,13 @@
       await publishMic(room);
     } catch (err) {
       micReady = false;
+      if (live) live.micFailed = true;
       setVoiceNote(voiceErrorText(err));
       showTapAudio(room);
+      // A blocked microphone ends the call here with no charge. The clock never started.
+      if (micDenied(err)) reportMedia({blocked: true}).catch(() => {});
     }
+    startMediaWatch(room);
     if (room.canPlaybackAudio === false) {
       showTapAudio(room);
       return;
@@ -1233,7 +1391,8 @@
   // Only a customer, only after the session really started, never the review demo.
   function ratable(view) {
     return !!(view && view.status === 'ended' && view.started_at && !view.demo
-      && view.end_reason !== 'unanswered' && view.device === DEVICE && view.astrologer_id);
+      && view.end_reason !== 'unanswered' && view.end_reason !== 'no_media' && view.end_reason !== 'mic_blocked'
+      && view.device === DEVICE && view.astrologer_id);
   }
   function openRating(session) {
     const name = session.astrologer_name || tr('your astrologer', 'आपके ज्योतिषी');
@@ -1668,8 +1827,15 @@
     if (waiting.some(s => s.mode === 'call')) preloadLiveKit();
     host.querySelectorAll('[data-accept]').forEach(b => b.onclick = () => {
       const item = waiting.find(s => s.id === b.dataset.accept);
-      if (item && item.mode === 'call') primeCallAudio();
-      api('/api/connect/sessions/' + b.dataset.accept + '/accept', {}, token).then(view => openAstroSession(view, token)).catch(showErr);
+      const isCall = !!(item && item.mode === 'call');
+      if (isCall) primeCallAudio();
+      // A call is accepted only once the microphone works, because the clock starts at Accept.
+      const ready = isCall ? requireMic().catch(err => {
+        throw Object.assign(new Error(tr('Microphone blocked. Allow it in settings, then tap Accept again.',
+          'माइक्रोफ़ोन ब्लॉक है। सेटिंग्स में अनुमति दें, फिर स्वीकार पर फिर टैप करें।')), {code: err && err.code});
+      }) : Promise.resolve();
+      ready.then(() => api('/api/connect/sessions/' + b.dataset.accept + '/accept', {}, token))
+        .then(view => openAstroSession(view, token)).catch(showErr);
     });
   }
   function watchIncoming(token) {
@@ -2158,6 +2324,26 @@
       <h4 class="admin-h">${tr('Low ratings (1 to 2 stars)', 'कम रेटिंग (1 से 2 सितारे)')}</h4>
       ${low || `<p class="small muted">${tr('None.', 'कोई नहीं।')}</p>`}`;
   }
+  function adminDuration(seconds) {
+    const n = Math.max(0, Number(seconds) || 0);
+    return String(Math.floor(n / 60)).padStart(2, '0') + ':' + String(n % 60).padStart(2, '0');
+  }
+  function adminSessionsHtml(sessions) {
+    const rows = sessions.map(x => {
+      const mode = x.mode === 'call' ? tr('Call', 'कॉल') : tr('Chat', 'चैट');
+      const state = x.refunded_cents > 0
+        ? `<span class="tag good">${tr('Refunded', 'रिफ़ंड हुआ')} ${esc(x.refunded_label)}</span>`
+        : x.can_refund
+          ? `<button type="button" class="btn quiet" data-refund="${esc(x.id)}" data-label="${esc(x.billed_label)}">${tr('Refund', 'रिफ़ंड')} ${esc(x.billed_label)}</button>`
+          : (x.paid_out ? `<span class="small muted">${tr('Already paid out to the astrologer', 'ज्योतिषी को भुगतान हो चुका')}</span>` : '');
+      return `<div class="card admin-session" data-session="${esc(x.id)}">
+        <b>${esc(x.astrologer_name || x.astrologer_id)}</b> · ${esc(mode)} · ${esc(x.status)}
+        <p class="small muted">${esc(adminWhen(x.created))} UTC · ${tr('Customer', 'ग्राहक')} …${esc(x.device_tail)} · ${adminDuration(x.seconds)} · ${tr('Charged', 'शुल्क')} ${esc(x.billed_label)}${x.end_reason ? ' · ' + esc(x.end_reason) : ''}</p>
+        <div class="admin-acts">${state}</div>
+      </div>`;
+    }).join('') || `<p class="small muted">${tr('No sessions yet.', 'अभी कोई सत्र नहीं।')}</p>`;
+    return `<h3 class="admin-h" id="adminSessions">${tr('Recent sessions', 'हाल के सत्र')}</h3>${rows}`;
+  }
   async function renderAdmin() {
     stopPortalPoll();
     const body = portalRoot(tr('Admin', 'एडमिन'));
@@ -2210,7 +2396,19 @@
     let ratings = {summary: [], low: []};
     try { reports = (await api('/api/connect/admin/reports', null, token)).reports || []; } catch (e) { /* older server: no reports yet */ }
     try { ratings = await api('/api/connect/admin/ratings', null, token); } catch (e) { /* older server: no ratings yet */ }
-    body.innerHTML = astroHtml + adminReportsHtml(reports) + adminRatingsHtml(ratings);
+    let sessions = [];
+    try { sessions = (await api('/api/connect/admin/sessions', null, token)).sessions || []; } catch (e) { /* older server: no session list yet */ }
+    body.innerHTML = astroHtml + adminSessionsHtml(sessions) + adminReportsHtml(reports) + adminRatingsHtml(ratings);
+    document.querySelectorAll('#portalBody [data-refund]').forEach(b => b.onclick = async () => {
+      const ok = window.confirm(tr('Refund ', 'रिफ़ंड करें ') + (b.dataset.label || '') + tr(' to the customer wallet and take it off the astrologer earnings?', ' ग्राहक के वॉलेट में और ज्योतिषी की कमाई से घटाएँ?'));
+      if (!ok) return;
+      b.disabled = true;
+      try {
+        await api('/api/connect/admin/sessions/' + encodeURIComponent(b.dataset.refund) + '/refund', {}, token);
+        if (window.toast) toast(tr('Refunded', 'रिफ़ंड हो गया'));
+        render();
+      } catch (err) { b.disabled = false; showErr(err); }
+    });
     document.querySelectorAll('#portalBody [data-photo]').forEach(b => b.onclick = () => adminPhotoOpen(b.dataset.photo));
     document.querySelectorAll('#portalBody [data-review]').forEach(b => b.onclick = async () => {
       b.disabled = true;
@@ -2299,6 +2497,8 @@
     if (kind === 'topup') return tr('Added money', 'पैसे जोड़े');
     if (kind === 'hold') return item.mode === 'call' ? tr('Voice call hold', 'वॉइस कॉल की होल्ड') : tr('Session hold', 'सत्र की होल्ड');
     if (kind === 'charge') return tr('Per-minute charge', 'प्रति मिनट शुल्क');
+    if (kind === 'support_refund') return tr('Refund from Drishti support', 'दृष्टि सहायता से रिफ़ंड');
+    if (kind === 'refund' && (item.end_reason === 'no_media' || item.end_reason === 'mic_blocked')) return tr('Hold returned · sound did not connect', 'होल्ड लौटी · आवाज़ नहीं जुड़ी');
     if (kind === 'refund' && item.end_reason === 'unanswered') return tr('Hold returned · no one accepted', 'होल्ड लौटी · कोई स्वीकार नहीं किया');
     if (kind === 'refund') return tr('Hold returned', 'होल्ड लौटी');
     return tr('Wallet', 'वॉलेट');
