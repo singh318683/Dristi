@@ -427,6 +427,17 @@ def apply_astrologer(email: str, password: str, name: str, specialties, language
             """insert into ac_astrologer(id, email, password_hash, name, specialties, languages, years, bio, rate_cents, rating_tenths, photo, status, online, created)
                values(?,?,?,?,?,?,?,?,?,0,?,'pending',0,?)""",
             (astro_id, email, hash_password(password), name[:80], _json_list(specialties), _json_list(languages), years, (bio or "")[:500], rate, photo, _iso()))
+    # After the application is saved. Does nothing without SMTP, never raises, and waits only a few seconds.
+    try:
+        with db.connect() as con:
+            created = con.execute("select created from ac_astrologer where id=?", (astro_id,)).fetchone()
+        alerts.application_email({
+            "name": name[:80], "email": email, "languages": languages, "specialties": specialties, "years": years,
+            "bio": (bio or "")[:500], "rate_label": money.money_label(rate, True), "photo": photo,
+            "created": created[0] if created else "",
+        })
+    except Exception:  # noqa: BLE001 - the email must never undo or fail an application
+        pass
     return {"id": astro_id, "status": "pending", "rate_cents": rate, "rate_label": money.money_label(rate, True)}
 
 
@@ -789,18 +800,49 @@ def set_hours(astrologer_id: str, raw) -> dict:
     return {"hours": hours, "hours_label": label["en"], "hours_label_hi": label["hi"]}
 
 
+def _plan_words(status: str, interval: str, trial_ends, period_end) -> str:
+    status = (status or "none").strip()
+    interval = (interval or "").strip()
+    kind = "Yearly" if interval == "year" else ("Monthly" if interval == "month" else "")
+    if status == "trialing":
+        return "Free trial until " + (str(trial_ends or "")[:10] or "?")
+    if status == "active":
+        return (kind + ", active") if kind else "Active"
+    if status == "past_due":
+        return (kind + ", payment failed") if kind else "Payment failed"
+    if status == "canceled":
+        return (kind + ", ended") if kind else "Plan ended"
+    return "No plan yet"
+
+
 def admin_list() -> list[dict]:
+    """Admin-token only, so email and bio are fine here. Pending applications come first, newest first."""
     with db.connect() as con:
         ensure(con)
         rows = con.execute(
-            """select id, name, specialties, languages, years, rate_cents, rating_tenths, online, status, photo, email, plan_status
-               from ac_astrologer order by created""").fetchall()
+            """select id, name, specialties, languages, years, rate_cents, rating_tenths, online, status, photo, email,
+                      plan_status, bio, created, plan_interval, trial_ends, period_end, hours
+               from ac_astrologer
+               order by case when status='pending' then 0 else 1 end, created desc""").fetchall()
         stats = _rating_stats(con)
     out = []
     for row in rows:
         item = _astro_public(row[:10], stats)
         item["email"] = row[10]
         item["plan_status"] = row[11]
+        item["bio"] = row[12] or ""
+        item["created"] = row[13] or ""
+        item["plan_label"] = _plan_words(row[11], row[14], row[15], row[16])
+        label = connect_hours.summary(connect_hours.load(row[17]))
+        item["hours_label"] = label["en"]
+        item["hours_label_hi"] = label["hi"]
+        count, total = stats.get(row[0], (0, 0))
+        item["rating_count"] = count
+        if count:
+            tenths = int(round(10 * total / count))
+            item["rating_summary"] = f"{tenths // 10}.{tenths % 10} ★ ({count} rating{'s' if count != 1 else ''})"
+        else:
+            item["rating_summary"] = ""
         out.append(item)
     return out
 
