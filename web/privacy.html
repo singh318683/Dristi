@@ -40,7 +40,7 @@ document.documentElement.setAttribute('data-client', useIosCopy() ? 'ios' : 'pla
 <body>
 <p><a href="/">&larr; Back to Drishti</a> · <a href="support.html">Support</a> · <a href="terms.html">Terms</a></p>
 <h1><span>दृष्टि</span> Drishti — Privacy Policy</h1>
-<p><b>Last updated:</b> November 23, 2026 · Ikshana Solutions LLC, 273 Lewis Fisher Dr, Hopewell NJ 08560</p>
+<p><b>Last updated:</b> December 10, 2026 · Ikshana Solutions LLC, 273 Lewis Fisher Dr, Hopewell NJ 08560</p>
 <p>This policy describes the Drishti app and website operated by Ikshana Solutions LLC. We collect as little as we can, we do not sell personal information, and we do not use it for advertising. See also the <a href="terms.html">Terms of Service</a> and <a href="support.html">Support</a>.</p>
 
 <h2>Who this covers</h2>
@@ -55,6 +55,8 @@ document.documentElement.setAttribute('data-client', useIosCopy() ? 'ios' : 'pla
 <li><b>Purchases:</b> for an Acharya question, a random device id and the store’s transaction or order id, so one purchase answers one question. We do not receive your card number.</li>
 <li><b>Wallet:</b> Stripe PaymentIntent id, amount, and device id for a top-up. Balance is stored in cents. We never receive the card number.</li>
 <li><b>Payouts:</b> a Stripe account id or a PayPal email for an astrologer. Bank details and identity documents go to Stripe or PayPal, not to our database.</li>
+<li><b>Ratings:</b> after a live chat or voice session ends, you can give the astrologer an optional rating from 1 to 5 stars and an optional comment. We store the star rating, the comment, the session and the astrologer it relates to, and your random device id.</li>
+<li><b>Reports:</b> if you report a live session, we store the reason you chose, the session, the astrologer, and your random device id.</li>
 </ul>
 
 <h2>Why we use it</h2>
@@ -64,6 +66,7 @@ document.documentElement.setAttribute('data-client', useIosCopy() ? 'ios' : 'pla
 <li>To run a live chat or voice session, bill it per minute from the wallet, and pay the astrologer.</li>
 <li>To prevent one purchase from being reused, to refund an unused wallet balance, and to keep payment and tax records.</li>
 <li>To look up a city name in our bundled city list. We do not use GPS.</li>
+<li>To show each astrologer’s average rating in the app, to maintain quality, and to handle complaints.</li>
 </ul>
 
 <h2>Acharya questions</h2>
@@ -97,11 +100,14 @@ document.documentElement.setAttribute('data-client', useIosCopy() ? 'ios' : 'pla
 <p>Acharya questions and answers are not stored on our server after the reply is sent. Live-session messages are stored, because both people need the thread.</p>
 <p class="note">AI answers and live sessions are astrological guidance for reflection and entertainment. They are not medical, legal, financial or psychological advice.</p>
 
+<h2>Ratings and reports</h2>
+<p>The average rating is shown on the astrologer’s card in the app. Comments are not shown publicly. Only Ikshana Solutions staff see them, and we do not sell them. Reports are reviewed by our staff and may be sent to Ikshana Solutions by email for review.</p>
+
 <h2>How long we keep it</h2>
 <p>A one-off chart request is not kept after the reply. Acharya purchase records (transaction or order id, and a hash) are kept so a purchase cannot be reused. Wallet, payout, and tax records are kept as required for refunds, disputes, and taxes. Live-session messages and the shared chart stay until the account is deleted. Profiles and Acharya chats on the phone stay until you delete them there.</p>
 
 <h2>Deletion</h2>
-<p>In the app, open Profile and choose Delete account. That removes profiles and Acharya chats on the phone, live-session messages, and the shared chart. The remaining Stripe wallet balance is refunded to the original card. We keep payment, payout, and tax records with the device id removed from the wallet ledger. Card numbers are never stored. An astrologer deletes the provider account from Astrologer mode, Settings. That removes the public listing. Payout and tax records are kept.</p>
+<p>In the app, open Profile and choose Delete account. That removes profiles and Acharya chats on the phone, live-session messages, and the shared chart. The remaining Stripe wallet balance is refunded to the original card. We keep payment, payout, and tax records with the device id removed from the wallet ledger. Card numbers are never stored. An astrologer deletes the provider account from Astrologer mode, Settings. That removes the public listing. Payout and tax records are kept. If you delete your account, a rating or report you sent is unlinked from your device. The anonymous star value may remain in the astrologer’s average.</p>
 
 <h2>Children</h2>
 <p>Drishti is not directed at children. You must be 18 or older to buy an Acharya question, add wallet money, or join a live session. We do not knowingly collect personal information from anyone under 17. If you believe we have, email us and we will delete it.</p>
