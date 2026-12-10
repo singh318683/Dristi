@@ -607,6 +607,19 @@ body.app-fit .sheet-bg.connect-live{bottom:calc(56px + env(safe-area-inset-botto
 #planPicker .btn,#paidPlans .btn{margin-bottom:8px}
 .portal .card{margin-bottom:12px}
 .admin-acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.admin-head{display:flex;gap:12px;align-items:center}
+.admin-title{min-width:0;overflow-wrap:anywhere}
+.admin-photo{flex:none;width:56px;height:56px;padding:0;border:1px solid var(--line);border-radius:50%;overflow:hidden;background:var(--primary-tint);color:var(--on-tint);display:grid;place-items:center;font-weight:700;font-size:20px;cursor:zoom-in}
+.admin-photo.none{cursor:default}
+.admin-photo img{width:100%;height:100%;object-fit:cover;display:block}
+.admin-rows{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;margin-top:10px;font-size:14px}
+.admin-row{display:contents}
+.admin-row>span:first-child{color:var(--muted)}
+.admin-row>span:last-child{overflow-wrap:anywhere;min-width:0}
+.admin-bio{margin-top:10px;white-space:pre-wrap;overflow-wrap:anywhere}
+.admin-email{margin:0 0 10px}
+.admin-lightbox{position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.82);display:grid;place-items:center;padding:16px;cursor:zoom-out}
+.admin-lightbox img{max-width:100%;max-height:100%;border-radius:12px}
 .admin-h{margin:22px 0 8px}
 .admin-ratings{margin:0 0 12px;padding-left:18px}
 .connect-stars{display:flex;justify-content:center;gap:6px;margin:14px 0 4px}
@@ -871,7 +884,7 @@ window.GITA_VERSES = window.__GITA_INJECTED__ || null;
 <div id="root"></div>
 <div id="sheet" class="sheet-bg" hidden></div>
 <div id="toast" class="toast" role="status" hidden></div>
-<script src="birthpicker.js?v=drishti-v60"></script>
+<script src="birthpicker.js?v=drishti-v61"></script>
 <script>
 'use strict';
 // ------------------------------------------------------------------ config
@@ -3258,7 +3271,7 @@ window.shareGitaCard = () => shareCard('gita');
   maybeShowRate();
 })();
 </script>
-<script src="hours-editor.js?v=drishti-v60"></script>
-<script src="connect.js?v=drishti-v60"></script>
+<script src="hours-editor.js?v=drishti-v61"></script>
+<script src="connect.js?v=drishti-v61"></script>
 </body>
 </html>
