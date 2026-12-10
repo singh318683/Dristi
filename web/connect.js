@@ -1937,7 +1937,8 @@
   async function renderAdmin() {
     stopPortalPoll();
     const body = portalRoot(tr('Admin', 'एडमिन'));
-    if (!on()) { body.innerHTML = `<p>${tr('This is not switched on yet.', 'यह अभी चालू नहीं है।')}</p>`; return; }
+    // No on() check: /api/status hides the customer feature per platform (PLATFORMS=android),
+    // but the admin endpoints are token protected and never platform limited.
     const token = sessionStorage.getItem('dr-admin-token') || '';
     if (!token) {
       body.innerHTML = `<form class="card" id="adminLogin"><h3>${tr('Admin token', 'एडमिन टोकन')}</h3>
@@ -2179,4 +2180,7 @@
     if (location.hash !== '#astro' && live && live.role === 'astrologer') stop();
     if (typeof render === 'function') render();
   });
+  // The page's first render runs before this file loads. A fresh visit to /#admin or /admin
+  // would otherwise stop at onboarding, so render the admin view once this file is ready.
+  if (location.hash === '#admin' && typeof render === 'function') render();
 })();
