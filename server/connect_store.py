@@ -605,9 +605,10 @@ def admin_decide(astrologer_id: str, action: str) -> dict:
         raise ConnectError("bad_action", 400)
     with db.connect() as con:
         ensure(con)
-        row = con.execute("select rate_cents from ac_astrologer where id=?", (astrologer_id,)).fetchone()
+        row = con.execute("select rate_cents, status, email, name from ac_astrologer where id=?", (astrologer_id,)).fetchone()
         if not row:
             raise ConnectError("not_found", 404)
+        notify = action == "approve" and row[1] != "approved" and not _is_demo(astrologer_id)
         if action == "approve":
             con.execute("update ac_astrologer set status='approved' where id=?", (astrologer_id,))
             status = "approved"
@@ -617,6 +618,12 @@ def admin_decide(astrologer_id: str, action: str) -> dict:
         else:
             con.execute("update ac_astrologer set status='removed', online=0 where id=?", (astrologer_id,))
             status = "removed"
+    if notify:
+        # After the change is saved. Does nothing without SMTP, never raises, and waits only a few seconds.
+        try:
+            alerts.approval_email(row[2], row[3])
+        except Exception:  # noqa: BLE001 - the email must never undo or fail an approval
+            pass
     return {"id": astrologer_id, "status": status, "rate_cents": int(row[0]), "rate_label": money.money_label(int(row[0]), True)}
 
 
