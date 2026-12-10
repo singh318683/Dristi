@@ -47,7 +47,7 @@ textarea.input{resize:vertical;min-height:96px}
 .rate .cur{font-size:18px;font-weight:700;color:var(--muted)}
 .agree{display:flex;gap:10px;align-items:flex-start;font-size:15px;margin:6px 0 16px}
 .agree input{width:20px;height:20px;margin-top:2px;accent-color:var(--primary);flex:0 0 auto}
-a{color:var(--primary)}
+a{color:var(--primary);overflow-wrap:anywhere}
 .btn{display:inline-flex;align-items:center;justify-content:center;width:100%;min-height:50px;border:0;border-radius:14px;padding:0 20px;font:inherit;font-weight:700;font-size:16px;background:var(--primary);color:var(--on-primary);cursor:pointer}
 .btn:disabled{opacity:.45;cursor:not-allowed}
 .err{display:none;background:var(--bad-tint);color:var(--bad);border-radius:12px;padding:10px 14px;margin:0 0 14px;font-size:15px}
@@ -93,7 +93,26 @@ a{color:var(--primary)}
   <p class="err" id="joinErr" role="alert"></p>
   <p class="note" id="joinNote" hidden></p>
 
-  <div id="formView">
+  <div id="gateView">
+    <h1 data-en="Invite only" data-hi="केवल आमंत्रण">Invite only</h1>
+    <p class="lead" id="inviteOnly" data-en="Drishti is invite only for astrologers right now. Contact info@ikshana-solutions.com." data-hi="दृष्टि में ज्योतिषी बनना अभी केवल आमंत्रण पर है। info@ikshana-solutions.com पर संपर्क करें।">Drishti is invite only for astrologers right now. Contact info@ikshana-solutions.com.</p>
+    <p class="lead"><span data-en="The join page is" data-hi="पंजीकरण पेज है">The join page is</span> <a id="joinPublicUrl" href="https://drishti.ikshana-solutions.com/join">https://drishti.ikshana-solutions.com/join</a>.</p>
+    <form class="card" id="gateForm" novalidate>
+      <div class="field">
+        <label class="lbl" for="gateEmail" data-en="Email the invite was sent to" data-hi="जिस ईमेल पर आमंत्रण भेजा गया">Email the invite was sent to</label>
+        <input class="input" id="gateEmail" type="email" autocomplete="username" inputmode="email">
+      </div>
+      <div class="field">
+        <label class="lbl" for="gateCode" data-en="Invite code" data-hi="आमंत्रण कोड">Invite code</label>
+        <input class="input" id="gateCode" autocomplete="off" autocapitalize="characters" data-ph-en="DRS-4821" data-ph-hi="DRS-4821" placeholder="DRS-4821">
+        <p class="hint" data-en="Type the code from your email. You do not have to open the link." data-hi="ईमेल का कोड लिखें। लिंक खोलना ज़रूरी नहीं।">Type the code from your email. You do not have to open the link.</p>
+      </div>
+      <button class="btn" type="submit" id="gateSubmit" data-en="Continue" data-hi="आगे बढ़ें">Continue</button>
+    </form>
+    <p class="alt"><button type="button" class="link" data-to="signin" data-en="Already applied? Sign in" data-hi="आवेदन कर चुके हैं? साइन इन करें">Already applied? Sign in</button></p>
+  </div>
+
+  <div id="formView" hidden>
     <h1 data-en="Register as a live astrologer" data-hi="लाइव ज्योतिषी के रूप में पंजीकरण करें">Register as a live astrologer</h1>
     <p class="lead" data-en="Apply to take live chat and call sessions with Drishti users. We review every application." data-hi="दृष्टि उपयोगकर्ताओं के साथ लाइव चैट और कॉल सत्र लेने के लिए आवेदन करें। हम हर आवेदन की समीक्षा करते हैं।">Apply to take live chat and call sessions with Drishti users. We review every application.</p>
 
@@ -104,7 +123,8 @@ a{color:var(--primary)}
       </div>
       <div class="field">
         <label class="lbl" for="regEmail" data-en="Email" data-hi="ईमेल">Email</label>
-        <input class="input" id="regEmail" type="email" autocomplete="username" inputmode="email">
+        <input class="input" id="regEmail" type="email" autocomplete="username" inputmode="email" readonly>
+        <p class="hint" id="emailLock" data-en="This invite works only for this email address." data-hi="यह आमंत्रण केवल इसी ईमेल के लिए है।">This invite works only for this email address.</p>
       </div>
       <div class="field">
         <label class="lbl" for="regPass" data-en="Password" data-hi="पासवर्ड">Password</label>
@@ -148,7 +168,20 @@ a{color:var(--primary)}
       <li data-en="Sign in on this page to start your free trial or choose a plan." data-hi="इसी पेज पर साइन इन करके निःशुल्क परीक्षण शुरू करें या योजना चुनें।">Sign in on this page to start your free trial or choose a plan.</li>
       <li data-en="Go online from the Drishti app: Astrologer &gt; Sign in." data-hi="दृष्टि ऐप से ऑनलाइन हों: ज्योतिषी &gt; साइन इन।">Go online from the Drishti app: Astrologer &gt; Sign in.</li>
     </ol>
-    <p class="alt"><button type="button" class="link" data-to="signin" data-en="Already applied? Sign in" data-hi="आवेदन कर चुके हैं? साइन इन करें">Already applied? Sign in</button></p>
+    <p class="alt"><button type="button" class="link" data-to="apply" data-en="Use a different invite" data-hi="दूसरा आमंत्रण इस्तेमाल करें">Use a different invite</button></p>
+  </div>
+
+  <div id="verifyView" hidden>
+    <h1 data-en="Check your email" data-hi="अपना ईमेल देखें">Check your email</h1>
+    <p class="lead" id="verifyLead" data-en="We sent a 6-digit code to the invited email address. Enter it to finish your application." data-hi="आमंत्रित ईमेल पर 6 अंकों का कोड भेजा गया है। आवेदन पूरा करने के लिए उसे डालें।">We sent a 6-digit code to the invited email address. Enter it to finish your application.</p>
+    <form class="card" id="verifyForm" novalidate>
+      <div class="field">
+        <label class="lbl" for="verifyCode" data-en="6-digit code" data-hi="6 अंकों का कोड">6-digit code</label>
+        <input class="input" id="verifyCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" data-ph-en="123456" data-ph-hi="123456" placeholder="123456">
+      </div>
+      <button class="btn" type="submit" id="verifySubmit" data-en="Confirm and apply" data-hi="पुष्टि करें और आवेदन करें">Confirm and apply</button>
+      <button class="btn quiet" type="button" id="verifyResend" style="margin-top:10px" data-en="Send a new code" data-hi="नया कोड भेजें">Send a new code</button>
+    </form>
   </div>
 
   <div id="doneView" class="card done" hidden>
@@ -297,7 +330,18 @@ a{color:var(--primary)}
     invalid_rate: ['Enter a per-minute rate between $0.30 and $5.00.', 'प्रति मिनट दर $0.30 से $5.00 के बीच डालें।'],
     signup_not_in_app: ['Please open this page in a web browser to sign up.', 'पंजीकरण के लिए कृपया यह पेज वेब ब्राउज़र में खोलें।'],
     connect_disabled: ['Astrologer sign-up is not open right now. Please try again later.', 'ज्योतिषी पंजीकरण अभी खुला नहीं है। कृपया बाद में फिर कोशिश करें।'],
-    connect_unavailable: ['Astrologer sign-up is not available right now. Please try again later.', 'ज्योतिषी पंजीकरण अभी उपलब्ध नहीं है। कृपया बाद में फिर कोशिश करें।']
+    connect_unavailable: ['Astrologer sign-up is not available right now. Please try again later.', 'ज्योतिषी पंजीकरण अभी उपलब्ध नहीं है। कृपया बाद में फिर कोशिश करें।'],
+    invite_required: ['Drishti is invite only for astrologers right now. Contact info@ikshana-solutions.com.', 'दृष्टि में ज्योतिषी बनना अभी केवल आमंत्रण पर है। info@ikshana-solutions.com पर संपर्क करें।'],
+    invite_invalid: ['That invite code was not recognised. Check the code and try again.', 'यह आमंत्रण कोड पहचाना नहीं गया। कोड जाँचकर फिर कोशिश करें।'],
+    invite_mismatch: ['This invite was sent to a different email address. A forwarded invite will not work.', 'यह आमंत्रण किसी और ईमेल पर भेजा गया था। आगे भेजा गया आमंत्रण काम नहीं करेगा।'],
+    invite_expired: ['This invite has expired. It was valid for 14 days. Contact info@ikshana-solutions.com if you still need one.', 'इस आमंत्रण की अवधि समाप्त हो गई है। यह 14 दिन के लिए था। फिर चाहिए तो info@ikshana-solutions.com पर लिखें।'],
+    invite_revoked: ['This invite is no longer valid. Contact info@ikshana-solutions.com.', 'यह आमंत्रण अब मान्य नहीं है। info@ikshana-solutions.com पर संपर्क करें।'],
+    invite_used: ['This invite has already been used. If you applied, sign in instead.', 'यह आमंत्रण इस्तेमाल हो चुका है। आवेदन कर चुके हैं तो साइन इन करें।'],
+    too_many_attempts: ['Too many attempts. Please wait a few minutes and try again.', 'बहुत अधिक कोशिशें। कुछ मिनट रुककर फिर कोशिश करें।'],
+    bad_verification: ['That code is not right. Check the email and try again.', 'यह कोड सही नहीं है। ईमेल जाँचकर फिर कोशिश करें।'],
+    verification_expired: ['That code has expired. Request a new one.', 'इस कोड की अवधि समाप्त हो गई। नया कोड माँगें।'],
+    verification_locked: ['Too many wrong codes. Request a new one.', 'गलत कोड बहुत बार डाले गए। नया कोड माँगें।'],
+    verification_unavailable: ['We could not send a verification email just now. Please try again later.', 'सत्यापन ईमेल अभी नहीं भेजा जा सका। बाद में फिर कोशिश करें।']
   };
 
   form.onsubmit = function (e) {
@@ -325,46 +369,69 @@ a{color:var(--primary)}
       showErr('Enter a per-minute rate between $0.30 and $5.00, for example 1.50', 'प्रति मिनट दर $0.30 से $5.00 के बीच डालें, जैसे 1.50');
       return;
     }
+    if (!unlocked || !unlocked.code) { showErr('Enter your email and invite code first.', 'पहले अपना ईमेल और आमंत्रण कोड डालें।'); show('apply'); return; }
     sending = true;
     submit.disabled = true;
     submit.textContent = t('Sending…', 'भेजा जा रहा है…');
-    // Plain browser: no app shell header is sent.
-    fetch('/api/connect/apply', {
-      method: 'POST',
-      cache: 'no-store',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({
-        email: email, password: pass, name: name,
-        languages: list($('#regLang').value),
-        specialties: list($('#regSpec').value),
-        years: years, bio: $('#regBio').value.trim(), photo: photoData,
-        rate_cents: Math.round(dollars * 100)
-      })
-    }).then(function (r) {
-      return r.json().catch(function () { return {}; }).then(function (data) {
-        if (r.ok) {
-          form.reset();
-          show('done');
-          return;
-        }
-        var d = data && data.detail;
-        var code = typeof d === 'string' ? d : (d && typeof d === 'object' && typeof d.error === 'string' ? d.error : '');
-        var row = ERRORS[code];
-        if (row) showErr(row[0], row[1]);
-        else showErr('Something went wrong. Please try again.', 'कुछ गड़बड़ हुई। फिर कोशिश करें।');
-      });
-    }).catch(function () {
-      showErr('Could not reach the server. Please check your connection and try again.', 'सर्वर से संपर्क नहीं हो सका। कृपया अपना कनेक्शन जाँचें और फिर कोशिश करें।');
-    }).then(function () {
+    pendingBody = {
+      email: unlocked.email, password: pass, name: name,
+      languages: list($('#regLang').value),
+      specialties: list($('#regSpec').value),
+      years: years, bio: $('#regBio').value.trim(), photo: photoData,
+      rate_cents: Math.round(dollars * 100),
+      invite_code: unlocked.code
+    };
+    postApply(pendingBody).then(function () {
       sending = false;
       submit.disabled = !agree.checked;
       submit.textContent = t('Create account', 'खाता बनाएँ');
     });
   };
 
+  function detailCode(data) {
+    var d = data && data.detail;
+    return typeof d === 'string' ? d : (d && typeof d === 'object' && typeof d.error === 'string' ? d.error : '');
+  }
+  function postApply(body) {
+    return fetch('/api/connect/apply', {
+      method: 'POST',
+      cache: 'no-store',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body)
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (data) {
+        if (r.ok && data && data.verification_required) {
+          show('verify');
+          var lead = $('#verifyLead');
+          var who = unlocked ? unlocked.email : '';
+          if (lead) {
+            lead.textContent = data.already_sent
+              ? t('We already sent a code to ' + who + '. Check that inbox, including spam.', 'हम ' + who + ' पर कोड भेज चुके हैं। इनबॉक्स और स्पैम देखें।')
+              : t('We sent a 6-digit code to ' + who + '. Enter it to finish your application.', who + ' पर 6 अंकों का कोड भेजा गया है। आवेदन पूरा करने के लिए उसे डालें।');
+          }
+          return;
+        }
+        if (r.ok) {
+          form.reset();
+          pendingBody = null;
+          show('done');
+          return;
+        }
+        var code = detailCode(data);
+        var row = ERRORS[code];
+        if (row) showErr(row[0], row[1]);
+        else showErr('Something went wrong. Please try again.', 'कुछ गड़बड़ हुई। फिर कोशिश करें।');
+      });
+    }).catch(function () {
+      showErr('Could not reach the server. Please check your connection and try again.', 'सर्वर से संपर्क नहीं हो सका। कृपया अपना कनेक्शन जाँचें और फिर कोशिश करें।');
+    });
+  }
+
 
   // ---------------------------------------------------------------- views ----
-  var VIEWS = {apply: 'formView', done: 'doneView', signin: 'signinView', pass: 'passView', account: 'accountView'};
+  var unlocked = null;
+  var pendingBody = null;
+  var VIEWS = {apply: 'gateView', form: 'formView', verify: 'verifyView', done: 'doneView', signin: 'signinView', pass: 'passView', account: 'accountView'};
   function show(name) {
     Object.keys(VIEWS).forEach(function (k) { $('#' + VIEWS[k]).hidden = k !== name; });
     window.scrollTo(0, 0);
@@ -377,8 +444,58 @@ a{color:var(--primary)}
     box.hidden = false;
   }
   document.querySelectorAll('[data-to]').forEach(function (b) {
-    b.onclick = function () { clearErr(); note(''); show(b.getAttribute('data-to')); };
+    b.onclick = function () {
+      clearErr();
+      note('');
+      if (b.getAttribute('data-to') === 'apply') { unlocked = null; pendingBody = null; }
+      show(b.getAttribute('data-to'));
+    };
   });
+
+  function openForm(email, code, name) {
+    unlocked = {email: email, code: code, name: name || ''};
+    var emailBox = $('#regEmail');
+    emailBox.value = email;
+    emailBox.readOnly = true;
+    if (name && !$('#regName').value.trim()) $('#regName').value = name;
+    show('form');
+  }
+  $('#gateForm').onsubmit = function (e) {
+    e.preventDefault();
+    clearErr();
+    var email = $('#gateEmail').value.trim();
+    var code = $('#gateCode').value.trim();
+    if (email.indexOf('@') < 1 || email.indexOf('.') < 0) { showErr('Please enter a valid email.', 'कृपया सही ईमेल डालें।'); return; }
+    if (!code) { showErr('Enter your invite code.', 'अपना आमंत्रण कोड डालें।'); return; }
+    var btn = $('#gateSubmit');
+    btn.disabled = true;
+    call('/api/connect/invite/check', {email: email, code: code}).then(function (got) {
+      openForm(got.email || email, got.code || code, got.name || '');
+    }).catch(function (err) {
+      var row = ERRORS[err && err.code];
+      if (row) showErr(row[0], row[1]);
+      else fail(err);
+    }).then(function () { btn.disabled = false; });
+  };
+  $('#verifyForm').onsubmit = function (e) {
+    e.preventDefault();
+    if (!pendingBody) { show('apply'); return; }
+    clearErr();
+    var digits = ($('#verifyCode').value || '').replace(/\D/g, '');
+    if (digits.length !== 6) { showErr('Enter the 6-digit code from your email.', 'ईमेल का 6 अंकों का कोड डालें।'); return; }
+    var btn = $('#verifySubmit');
+    btn.disabled = true;
+    postApply(Object.assign({}, pendingBody, {verification_code: digits})).then(function () { btn.disabled = false; });
+  };
+  $('#verifyResend').onclick = function () {
+    if (!pendingBody) { show('apply'); return; }
+    clearErr();
+    var btn = $('#verifyResend');
+    btn.disabled = true;
+    var again = Object.assign({}, pendingBody);
+    delete again.verification_code;
+    postApply(again).then(function () { btn.disabled = false; });
+  };
 
   // ------------------------------------------------------------------ api ----
   var TOKEN_KEY = 'dr-join-token';
@@ -581,6 +698,8 @@ a{color:var(--primary)}
   // ---------------------------------------------------------------- start ----
   function start() {
     var params = new URLSearchParams(location.search);
+    var pre = (params.get('code') || '').trim();
+    if (pre && $('#gateCode')) $('#gateCode').value = pre;
     if (!getToken()) {
       if (params.get('signin') === '1' || params.get('checkout') === 'done') show('signin');
       return;

@@ -10,6 +10,8 @@ import time
 import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
+sys.path.insert(0, os.path.dirname(__file__))
+from apply_flow import apply_invited  # noqa: E402
 import app  # noqa: E402
 import db  # noqa: E402
 import connect_livekit  # noqa: E402
@@ -42,7 +44,7 @@ def auth(token):
 
 
 def seed(client, rate=100):
-    created = client.post("/api/connect/apply", json={
+    created = apply_invited(client, {
         "email": "meera@example.com", "password": "correct-horse", "name": "Meera Sharma",
         "specialties": ["career", "relationships"], "languages": ["Hindi", "English"],
         "years": 12, "bio": "Timing and work.", "rate_cents": rate,
@@ -540,7 +542,7 @@ def test_rate_bounds_and_subscription_gate(client, monkeypatch):
         "specialties": ["career"], "languages": ["Hindi"], "years": 3, "bio": "Too dear.", "rate_cents": 501,
     })
     assert low.status_code == 400 and high.status_code == 400
-    created = client.post("/api/connect/apply", json={
+    created = apply_invited(client, {
         "email": "edge@example.com", "password": "correct-horse", "name": "Edge Rate",
         "specialties": ["career"], "languages": ["English"], "years": 4, "bio": "Edges.", "rate_cents": 30,
     })
@@ -573,7 +575,7 @@ def test_rate_bounds_and_subscription_gate(client, monkeypatch):
 
 
 def test_free_trial_has_no_billing_account(client):
-    created = client.post("/api/connect/apply", json={
+    created = apply_invited(client, {
         "email": "trial@example.com", "password": "correct-horse", "name": "Trial Ji",
         "specialties": ["career"], "languages": ["Hindi"], "years": 5, "bio": "A trial.", "rate_cents": 100,
     })
@@ -607,7 +609,7 @@ def test_admin_can_reinstate_a_removed_astrologer(client):
 
 
 def test_admin_reset_password_is_shown_once_and_must_be_changed(client):
-    created = client.post("/api/connect/apply", json={
+    created = apply_invited(client, {
         "email": "reset@example.com", "password": "correct-horse", "name": "Reset Ji",
         "specialties": ["career"], "languages": ["Hindi"], "years": 6, "bio": "Needs a reset.", "rate_cents": 100,
     })
@@ -1410,7 +1412,7 @@ def test_demo_is_hidden_until_a_device_opts_in(client, monkeypatch):
 
 
 def test_ios_shell_cannot_start_a_listing_plan(client, monkeypatch):
-    created = client.post("/api/connect/apply", json={
+    created = apply_invited(client, {
         "email": "native@example.com", "password": "correct-horse", "name": "Native Rao",
         "specialties": ["career"], "languages": ["English"], "years": 4, "bio": "Timing.", "rate_cents": 100,
     })
@@ -1812,11 +1814,16 @@ def test_android_app_is_sign_in_only_and_never_sells_the_listing_plan(client, mo
         "specialties": ["career"], "languages": ["English"], "years": 4, "bio": "Timing.", "rate_cents": 100,
     })
     assert refused.status_code == 403 and refused.json()["detail"] == "signup_not_in_app"
-    # The website (and iOS, unchanged) can still register.
-    created = client.post("/api/connect/apply", headers=IOS, json={
+    # Open sign-up is closed. The iOS app can still register when it has an invite.
+    open_form = client.post("/api/connect/apply", headers=IOS, json={
         "email": "droid@example.com", "password": "correct-horse", "name": "Droid Rao",
         "specialties": ["career"], "languages": ["English"], "years": 4, "bio": "Timing.", "rate_cents": 100,
     })
+    assert open_form.status_code == 403 and open_form.json()["detail"] == "invite_required"
+    created = apply_invited(client, {
+        "email": "droid@example.com", "password": "correct-horse", "name": "Droid Rao",
+        "specialties": ["career"], "languages": ["English"], "years": 4, "bio": "Timing.", "rate_cents": 100,
+    }, headers=IOS)
     assert created.status_code == 200
     login = client.post("/api/connect/astro/login", headers=ANDROID, json={"email": "droid@example.com", "password": "correct-horse"})
     assert login.status_code == 200
@@ -2308,7 +2315,11 @@ def test_join_page_is_served_as_a_standalone_page(client):
     root = os.path.join(os.path.dirname(__file__), "..", "web")
     assert "/join" not in open(os.path.join(root, "index.html"), encoding="utf-8").read()
     connect = open(os.path.join(root, "connect.js"), encoding="utf-8").read()
-    assert connect.count("/join") == connect.count("https://dristi-six.vercel.app/join?signin=1") + connect.count("standalone /join page")
+    assert connect.count("/join") == (
+        connect.count("https://dristi-six.vercel.app/join?signin=1")
+        + connect.count("standalone /join page")
+        + connect.count("https://drishti.ikshana-solutions.com/join")
+    )
     assert "https://dristi-six.vercel.app/join?signin=1" in connect
 
 
@@ -2319,8 +2330,10 @@ def test_web_sign_up_works_when_platforms_is_android_only(client, monkeypatch):
     blocked = client.get("/api/connect/astrologers", params={"device": "d"})
     assert blocked.status_code == 404 and blocked.json()["detail"] == "connect_disabled"
     assert client.get("/api/connect/astro/live").status_code == 404
-    # The standalone web page can apply.
-    created = client.post("/api/connect/apply", json=JOIN_APPLICATION)
+    # The standalone web page can apply once it has an invite. Without one, sign-up is closed.
+    closed = client.post("/api/connect/apply", json=JOIN_APPLICATION)
+    assert closed.status_code == 403 and closed.json()["detail"] == "invite_required"
+    created = apply_invited(client, JOIN_APPLICATION)
     assert created.status_code == 200, created.text
     assert created.json()["status"] == "pending"
     # The Android app still cannot register.
@@ -2338,7 +2351,7 @@ def test_web_sign_up_still_needs_the_feature_on(client, monkeypatch):
 
 # ----------------------------------- /join sign-in and plan from a browser ----
 def _browser_apply_and_approve(client, email="join@example.com"):
-    created = client.post("/api/connect/apply", json={**JOIN_APPLICATION, "email": email})
+    created = apply_invited(client, {**JOIN_APPLICATION, "email": email})
     assert created.status_code == 200, created.text
     astro_id = created.json()["id"]
     return astro_id
@@ -2486,7 +2499,7 @@ def test_admin_endpoints_work_from_a_browser_when_platforms_is_android(client, m
     for path in ("/api/connect/admin/astrologers", "/api/connect/admin/reports", "/api/connect/admin/ratings"):
         assert client.get(path, headers=ADMIN_TOKEN_HEADER).status_code == 200, path
         assert client.get(path).status_code == 401, path
-    created = client.post("/api/connect/apply", json={
+    created = apply_invited(client, {
         "email": "admin-web@example.com", "password": "correct-horse", "name": "Admin Web", "rate_cents": 100,
     })
     astro_id = created.json()["id"]

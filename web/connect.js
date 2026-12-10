@@ -128,6 +128,19 @@
     session_active: ['End the session first, then delete the account.', 'पहले सत्र समाप्त करें, फिर खाता हटाएँ।'],
     demo_protected: ['This shared review account cannot be changed.', 'यह साझा समीक्षा खाता बदला नहीं जा सकता।'],
     demo_unavailable: ['The review demo is not configured on the server yet.', 'समीक्षा डेमो सर्वर पर अभी सेट नहीं है।'],
+    invite_required: ['Drishti is invite only for astrologers right now. Contact info@ikshana-solutions.com.', 'दृष्टि में ज्योतिषी बनना अभी केवल आमंत्रण पर है। info@ikshana-solutions.com पर संपर्क करें।'],
+    invite_invalid: ['That invite code was not recognised. Check the code and try again.', 'यह आमंत्रण कोड पहचाना नहीं गया। कोड जाँचकर फिर कोशिश करें।'],
+    invite_mismatch: ['This invite was sent to a different email address. A forwarded invite will not work.', 'यह आमंत्रण किसी और ईमेल पर भेजा गया था। आगे भेजा गया आमंत्रण काम नहीं करेगा।'],
+    invite_expired: ['This invite has expired. It was valid for 14 days. Contact info@ikshana-solutions.com if you still need one.', 'इस आमंत्रण की अवधि समाप्त हो गई है। यह 14 दिन के लिए था। फिर चाहिए तो info@ikshana-solutions.com पर लिखें।'],
+    invite_revoked: ['This invite is no longer valid. Contact info@ikshana-solutions.com.', 'यह आमंत्रण अब मान्य नहीं है। info@ikshana-solutions.com पर संपर्क करें।'],
+    invite_used: ['This invite has already been used. If you applied, sign in instead.', 'यह आमंत्रण इस्तेमाल हो चुका है। आवेदन कर चुके हैं तो साइन इन करें।'],
+    too_many_attempts: ['Too many attempts. Please wait a few minutes and try again.', 'बहुत अधिक कोशिशें। कुछ मिनट रुककर फिर कोशिश करें।'],
+    bad_verification: ['That code is not right. Check the email and try again.', 'यह कोड सही नहीं है। ईमेल जाँचकर फिर कोशिश करें।'],
+    verification_expired: ['That code has expired. Request a new one.', 'इस कोड की अवधि समाप्त हो गई। नया कोड माँगें।'],
+    verification_locked: ['Too many wrong codes. Request a new one.', 'गलत कोड बहुत बार डाले गए। नया कोड माँगें।'],
+    verification_unavailable: ['We could not send a verification email just now. Please try again later.', 'सत्यापन ईमेल अभी नहीं भेजा जा सका। बाद में फिर कोशिश करें।'],
+    bad_email: ['Enter a valid email address.', 'सही ईमेल पता डालें।'],
+    email_taken: ['An account with this email already exists.', 'इस ईमेल से एक खाता पहले से मौजूद है।'],
   };
   function friendly(code) {
     const row = PORTAL_ERRORS[code];
@@ -1425,6 +1438,137 @@
     else $('#portalBody').insertAdjacentHTML('beforeend', html);
     bindPaidButtons(token, '#paidMonth', '#paidYear');
   }
+  const JOIN_PUBLIC_URL = 'https://drishti.ikshana-solutions.com/join';
+  let signupPayload = null;
+  function inviteCodeFromUrl() {
+    try { return (new URLSearchParams(location.search).get('code') || '').trim(); }
+    catch (e) { return ''; }
+  }
+  function paintInviteLink() {
+    const link = document.getElementById('inviteJoinLink');
+    if (!link) return;
+    api('/api/connect/invite/config').then(cfg => {
+      if (!cfg || !cfg.join_url || !link.isConnected) return;
+      link.href = cfg.join_url;
+      link.textContent = cfg.join_url;
+    }).catch(() => {});
+  }
+  function inviteGateForm(prefill) {
+    return `<form class="card" id="inviteGate"><h3>${tr('Invite only', 'केवल आमंत्रण')}</h3>
+      <p class="sub">${tr('Drishti is invite only for astrologers right now. Contact info@ikshana-solutions.com.', 'दृष्टि में ज्योतिषी बनना अभी केवल आमंत्रण पर है। info@ikshana-solutions.com पर संपर्क करें।')}</p>
+      <p class="sub">${tr('The join page is', 'पंजीकरण पेज है')} <a id="inviteJoinLink" href="${JOIN_PUBLIC_URL}">${JOIN_PUBLIC_URL}</a>.</p>
+      <input class="input" id="gateEmail" type="email" autocomplete="username" aria-label="${tr('Email the invite was sent to', 'जिस ईमेल पर आमंत्रण भेजा गया')}" placeholder="${tr('Email the invite was sent to', 'जिस ईमेल पर आमंत्रण भेजा गया')}">
+      <input class="input" id="gateCode" autocomplete="off" autocapitalize="characters" aria-label="${tr('Invite code', 'आमंत्रण कोड')}" placeholder="DRS-4821" value="${esc(prefill)}">
+      <p class="sub">${tr('Type the code from your email. You do not have to open the link.', 'ईमेल का कोड लिखें। लिंक खोलना ज़रूरी नहीं।')}</p>
+      <button class="btn block" type="submit">${tr('Continue', 'आगे बढ़ें')}</button>
+      <button class="btn quiet" type="button" id="showLogin">${tr('I already have an account', 'मेरा खाता पहले से है')}</button></form>`;
+  }
+  function verifyFormHtml(email, already) {
+    const line = already
+      ? tr('We already sent a code to ' + email + '. Check that inbox, including spam.', 'हम ' + email + ' पर कोड भेज चुके हैं। इनबॉक्स और स्पैम देखें।')
+      : tr('We sent a 6-digit code to ' + email + '. Enter it to finish your application.', email + ' पर 6 अंकों का कोड भेजा गया है। आवेदन पूरा करने के लिए उसे डालें।');
+    return `<form class="card" id="verifyGate"><h3>${tr('Check your email', 'अपना ईमेल देखें')}</h3>
+      <p class="sub">${esc(line)}</p>
+      <input class="input" id="verifyCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-label="${tr('6-digit code', '6 अंकों का कोड')}" placeholder="123456">
+      <button class="btn block" type="submit">${tr('Confirm and apply', 'पुष्टि करें और आवेदन करें')}</button>
+      <button class="btn quiet" type="button" id="verifyResend">${tr('Send a new code', 'नया कोड भेजें')}</button></form>`;
+  }
+  async function finishSignup(email, password) {
+    const got = await api('/api/connect/astro/login', {email: email, password: password});
+    rememberAstro(got);
+    render();
+  }
+  function showVerifyStep(body, email, already) {
+    body.innerHTML = verifyFormHtml(email, already);
+    const form = $('#verifyGate');
+    if (form) form.onsubmit = async e => {
+      e.preventDefault();
+      const digits = String($('#verifyCode').value || '').replace(/\D/g, '');
+      if (digits.length !== 6) {
+        showErr(new Error(tr('Enter the 6-digit code from your email.', 'ईमेल का 6 अंकों का कोड डालें।')));
+        return;
+      }
+      try {
+        const got = await api('/api/connect/apply', Object.assign({}, signupPayload, {verification_code: digits}));
+        if (got && got.verification_required) { showVerifyStep(body, email, !!got.already_sent); return; }
+        await finishSignup(signupPayload.email, signupPayload.password);
+      } catch (err) { showErr(err); }
+    };
+    const resend = $('#verifyResend');
+    if (resend) resend.onclick = async () => {
+      try {
+        const got = await api('/api/connect/apply', signupPayload);
+        showVerifyStep(body, email, !!(got && got.already_sent));
+      } catch (err) { showErr(err); }
+    };
+  }
+  function showAstroRegister(body, unlocked) {
+    body.innerHTML = registerForm();
+    const emailBox = $('#regEmail');
+    if (emailBox) { emailBox.value = unlocked.email; emailBox.readOnly = true; }
+    if (unlocked.name && $('#regName') && !$('#regName').value) $('#regName').value = unlocked.name;
+    const back = document.createElement('button');
+    back.type = 'button';
+    back.className = 'btn quiet';
+    back.textContent = tr('Use a different invite', 'दूसरा आमंत्रण इस्तेमाल करें');
+    back.onclick = () => showAstroSignup(body);
+    const form = $('#astroRegister');
+    if (form) form.appendChild(back);
+    const agree = $('#regAgree');
+    const regSubmit = $('#regSubmit');
+    if (agree && regSubmit) agree.onchange = () => { regSubmit.disabled = !agree.checked; };
+    $('#showLogin').onclick = () => { body.innerHTML = signInForm(); bindSignIn(); };
+    form.onsubmit = async e => {
+      e.preventDefault();
+      if (!agree || !agree.checked) {
+        showErr(new Error(tr('Agree to the Terms of Service and Privacy Policy to continue.', 'जारी रखने के लिए सेवा की शर्तें और गोपनीयता नीति मानें।')));
+        return;
+      }
+      const dollars = parseFloat(String($('#regRate').value).replace(/[^0-9.]/g, ''));
+      if (!isFinite(dollars) || dollars < 0.3 || dollars > 5) {
+        showErr(new Error(tr('Enter a per-minute rate between $0.30 and $5.00, for example 1.50', 'प्रति मिनट दर $0.30 से $5.00 के बीच डालें, जैसे 1.50')));
+        return;
+      }
+      const photo = await readPhoto($('#regPhoto'));
+      signupPayload = {
+        email: unlocked.email, password: $('#regPass').value, name: $('#regName').value,
+        languages: $('#regLang').value.split(',').map(s => s.trim()).filter(Boolean),
+        specialties: $('#regSpec').value.split(',').map(s => s.trim()).filter(Boolean),
+        years: Number($('#regYears').value || 0), bio: $('#regBio').value, photo: photo,
+        rate_cents: Math.round(dollars * 100), invite_code: unlocked.code,
+      };
+      try {
+        const got = await api('/api/connect/apply', signupPayload);
+        if (got && got.verification_required) { showVerifyStep(body, unlocked.email, !!got.already_sent); return; }
+        await finishSignup(unlocked.email, signupPayload.password);
+      } catch (err) { showErr(err); }
+    };
+  }
+  function showAstroSignup(body) {
+    body.innerHTML = inviteGateForm(inviteCodeFromUrl());
+    paintInviteLink();
+    const login = $('#showLogin');
+    if (login) login.onclick = () => { body.innerHTML = signInForm(); bindSignIn(); };
+    const form = $('#inviteGate');
+    if (!form) return;
+    form.onsubmit = async e => {
+      e.preventDefault();
+      const email = ($('#gateEmail').value || '').trim();
+      const code = ($('#gateCode').value || '').trim();
+      if (email.indexOf('@') < 1) {
+        showErr(new Error(tr('Please enter a valid email.', 'कृपया सही ईमेल डालें।')));
+        return;
+      }
+      if (!code) {
+        showErr(new Error(tr('Enter your invite code.', 'अपना आमंत्रण कोड डालें।')));
+        return;
+      }
+      try {
+        const got = await api('/api/connect/invite/check', {email: email, code: code});
+        showAstroRegister(body, {email: got.email || email, code: got.code || code, name: got.name || ''});
+      } catch (err) { showErr(err); }
+    };
+  }
   function registerForm() {
     const p = planCards();
     return `<form class="card" id="astroRegister"><h3>${tr('Register as a live astrologer', 'लाइव ज्योतिषी बनें')}</h3>
@@ -1972,39 +2116,7 @@
         bindSignIn();
         return;
       }
-      body.innerHTML = registerForm();
-      $('#showLogin').onclick = () => {
-        body.innerHTML = signInForm();
-        bindSignIn();
-      };
-      const agree = $('#regAgree');
-      const regSubmit = $('#regSubmit');
-      if (agree && regSubmit) agree.onchange = () => { regSubmit.disabled = !agree.checked; };
-      $('#astroRegister').onsubmit = async e => {
-        e.preventDefault();
-        if (!agree || !agree.checked) {
-          showErr(new Error(tr('Agree to the Terms of Service and Privacy Policy to continue.', 'जारी रखने के लिए सेवा की शर्तें और गोपनीयता नीति मानें।')));
-          return;
-        }
-        const dollars = parseFloat(String($('#regRate').value).replace(/[^0-9.]/g, ''));
-        if (!isFinite(dollars) || dollars < 0.3 || dollars > 5) {
-          showErr(new Error(tr('Enter a per-minute rate between $0.30 and $5.00, for example 1.50', 'प्रति मिनट दर $0.30 से $5.00 के बीच डालें, जैसे 1.50')));
-          return;
-        }
-        const photo = await readPhoto($('#regPhoto'));
-        try {
-          await api('/api/connect/apply', {
-            email: $('#regEmail').value, password: $('#regPass').value, name: $('#regName').value,
-            languages: $('#regLang').value.split(',').map(s => s.trim()).filter(Boolean),
-            specialties: $('#regSpec').value.split(',').map(s => s.trim()).filter(Boolean),
-            years: Number($('#regYears').value || 0), bio: $('#regBio').value, photo: photo,
-            rate_cents: Math.round(dollars * 100),
-          });
-          const got = await api('/api/connect/astro/login', {email: $('#regEmail').value, password: $('#regPass').value});
-          rememberAstro(got);
-          render();
-        } catch (err) { showErr(err); }
-      };
+      showAstroSignup(body);
       return;
     }
     let desk = {online: false, in_session: false, session: null, ringing: []};
@@ -2158,6 +2270,47 @@
       <h4 class="admin-h">${tr('Low ratings (1 to 2 stars)', 'कम रेटिंग (1 से 2 सितारे)')}</h4>
       ${low || `<p class="small muted">${tr('None.', 'कोई नहीं।')}</p>`}`;
   }
+  let lastInvite = null;
+  function inviteStatusLabel(status) {
+    const m = {
+      sent: ['Sent', 'भेजा गया'], opened: ['Opened', 'खोला गया'], applied: ['Applied', 'आवेदन हो गया'],
+      expired: ['Expired', 'समय समाप्त'], revoked: ['Revoked', 'रद्द'],
+    };
+    return m[status] || [String(status || ''), String(status || '')];
+  }
+  function lastInviteHtml() {
+    if (!lastInvite) return '';
+    const sent = lastInvite.email_sent
+      ? tr('Email sent to the address above. The code and link are also here if you need to copy them.', 'ऊपर दिए ईमेल पर संदेश भेज दिया गया। कोड और लिंक यहाँ भी हैं, कॉपी करने के लिए।')
+      : tr('Email was not sent. Copy the message below and send it yourself.', 'ईमेल नहीं भेजा गया। नीचे का संदेश कॉपी करके खुद भेजें।');
+    return `<p class="invite-code">${esc(lastInvite.code || '')}</p>
+      <p><a href="${esc(lastInvite.link || '')}">${esc(lastInvite.link || '')}</a></p>
+      <p class="small">${esc(sent)}</p>
+      <pre class="invite-text">${esc(lastInvite.email_text || '')}</pre>`;
+  }
+  function adminInvitesHtml(invites) {
+    const rows = (invites || []).map(inv => {
+      const label = inviteStatusLabel(inv.status);
+      const revoke = (inv.status === 'sent' || inv.status === 'opened' || inv.status === 'expired')
+        ? `<button type="button" class="btn quiet" data-revoke="${esc(inv.id)}">${tr('Revoke', 'रद्द करें')}</button>` : '';
+      return `<div class="invite-row" data-invite="${esc(inv.id)}">
+        <div class="grow"><b>${esc(inv.code || '')}</b> <span class="${adminPill(inv.status === 'applied' ? 'approved' : (inv.status === 'revoked' || inv.status === 'expired' ? 'removed' : ''))}">${esc(tr(label[0], label[1]))}</span>
+          <div class="small muted">${esc(inv.email || '')}${inv.name ? ' · ' + esc(inv.name) : ''}</div>
+          <div class="small muted">${esc(adminWhen(inv.expires))} UTC</div></div>
+        ${revoke}
+      </div>`;
+    }).join('');
+    return `<form class="card" id="inviteForm"><h3>${tr('Invite astrologer', 'ज्योतिषी को आमंत्रित करें')}</h3>
+      <p class="sub">${tr('The code works only for the email you type here.', 'कोड केवल उसी ईमेल पर काम करता है जिसे आप यहाँ लिखते हैं।')}</p>
+      <input class="input" id="invEmail" type="email" autocomplete="off" aria-label="${tr('Email', 'ईमेल')}" placeholder="${tr('Email', 'ईमेल')}">
+      <input class="input" id="invName" autocomplete="off" aria-label="${tr('Name (optional)', 'नाम (वैकल्पिक)')}" placeholder="${tr('Name (optional)', 'नाम (वैकल्पिक)')}">
+      <label class="agree"><input type="checkbox" id="invCodeOnly" checked> <span>${tr("Create code only — don't email it", 'केवल कोड बनाएँ — ईमेल न भेजें')}</span></label>
+      <button class="btn" type="submit">${tr('Create invite', 'आमंत्रण बनाएँ')}</button>
+      <div id="inviteResult">${lastInviteHtml()}</div>
+    </form>
+    <h3 class="admin-h">${tr('Invites', 'आमंत्रण')}</h3>
+    ${rows || `<p class="small muted">${tr('No invites yet.', 'अभी कोई आमंत्रण नहीं।')}</p>`}`;
+  }
   async function renderAdmin() {
     stopPortalPoll();
     const body = portalRoot(tr('Admin', 'एडमिन'));
@@ -2210,7 +2363,31 @@
     let ratings = {summary: [], low: []};
     try { reports = (await api('/api/connect/admin/reports', null, token)).reports || []; } catch (e) { /* older server: no reports yet */ }
     try { ratings = await api('/api/connect/admin/ratings', null, token); } catch (e) { /* older server: no ratings yet */ }
-    body.innerHTML = astroHtml + adminReportsHtml(reports) + adminRatingsHtml(ratings);
+    let invites = [];
+    try { invites = (await api('/api/connect/admin/invites', null, token)).invites || []; } catch (e) { invites = []; }
+    body.innerHTML = adminInvitesHtml(invites) + astroHtml + adminReportsHtml(reports) + adminRatingsHtml(ratings);
+    const inviteForm = $('#inviteForm');
+    if (inviteForm) inviteForm.onsubmit = async e => {
+      e.preventDefault();
+      const email = ($('#invEmail').value || '').trim();
+      const name = ($('#invName').value || '').trim();
+      const codeOnly = $('#invCodeOnly') ? $('#invCodeOnly').checked : true;
+      if (email.indexOf('@') < 1) {
+        showErr(new Error(tr('Enter a valid email address.', 'सही ईमेल पता डालें।')));
+        return;
+      }
+      try {
+        lastInvite = await api('/api/connect/admin/invites', {email: email, name: name, send_email: !codeOnly}, token);
+        render();
+      } catch (err) { showErr(err); }
+    };
+    document.querySelectorAll('#portalBody [data-revoke]').forEach(b => b.onclick = async () => {
+      b.disabled = true;
+      try {
+        await api('/api/connect/admin/invites/' + encodeURIComponent(b.dataset.revoke) + '/revoke', {}, token);
+        render();
+      } catch (err) { b.disabled = false; showErr(err); }
+    });
     document.querySelectorAll('#portalBody [data-photo]').forEach(b => b.onclick = () => adminPhotoOpen(b.dataset.photo));
     document.querySelectorAll('#portalBody [data-review]').forEach(b => b.onclick = async () => {
       b.disabled = true;
