@@ -1465,9 +1465,35 @@
     const forgot = $('#forgotPass');
     if (forgot) forgot.onclick = () => { const note = $('#forgotNote'); if (note) note.hidden = false; };
   }
-  function showInactiveAstro(body, me) {
+  // Where an astrologer starts the free trial or picks a plan. The listing plan is sold on the
+  // website only (never inside the apps), on the standalone /join page.
+  const JOIN_SIGNIN_URL = 'https://dristi-six.vercel.app/join?signin=1';
+  function showInactiveAstro(body, me, money) {
+    const status = String((me && me.status) || '');
+    const plan = String((money && money.plan_status) || 'none');
+    const days = planCards().days;
+    let message = '';
+    let action = '';
+    if (status === 'approved') {
+      if (plan === 'canceled') {
+        message = `<b>${tr("You're approved.", 'आप स्वीकृत हैं।')}</b> ${tr('Your plan has ended. Choose a plan on the website to go online again.', 'आपकी योजना समाप्त हो गई है। फिर से ऑनलाइन होने के लिए वेबसाइट पर योजना चुनें।')}`;
+        action = tr('Choose a plan on the website', 'वेबसाइट पर योजना चुनें');
+      } else {
+        message = `<b>${tr("You're approved!", 'आप स्वीकृत हैं!')}</b> ${tr('Start your free ' + days + '-day trial to go online. The trial starts on the website; no card is needed.', 'ऑनलाइन होने के लिए अपना निःशुल्क ' + days + ' दिन का परीक्षण शुरू करें। परीक्षण वेबसाइट पर शुरू होता है; कार्ड नहीं चाहिए।')}`;
+        action = tr('Start free ' + days + '-day trial', 'निःशुल्क ' + days + ' दिन का परीक्षण शुरू करें');
+      }
+    } else if (status === 'pending') {
+      message = tr('Your application is under review. We will email you when it is approved.', 'आपका आवेदन समीक्षा में है। स्वीकृत होने पर हम आपको ईमेल करेंगे।');
+    } else if (status === 'suspended') {
+      message = tr('Your account is paused. Contact', 'आपका खाता रोका गया है। संपर्क करें:') + ' <a href="mailto:info@ikshana-solutions.com">info@ikshana-solutions.com</a>.';
+    } else {
+      message = tr('This astrologer account is not active. Contact', 'यह ज्योतिषी खाता सक्रिय नहीं है। संपर्क करें:') + ' <a href="mailto:info@ikshana-solutions.com">info@ikshana-solutions.com</a>.';
+    }
+    const next = action ? `<a class="btn block" id="joinPlanLink" href="${JOIN_SIGNIN_URL}" target="_blank" rel="noopener noreferrer">${action}</a>
+        <p class="sub">${tr('Opens in your browser. Sign in there with the same email and password.', 'आपके ब्राउज़र में खुलेगा। वहाँ उसी ईमेल और पासवर्ड से साइन इन करें।')}</p>
+        <button type="button" class="btn quiet block" id="recheckPlan">${tr("I've started it. Check again", 'मैंने शुरू कर दिया। फिर जाँचें')}</button>` : '';
     body.innerHTML = `<h2>${tr('Account', 'खाता')}</h2>
-      <div class="card"><p>${tr("Your astrologer account isn't active yet. Sign in again once it is active.", 'आपका ज्योतिषी खाता अभी सक्रिय नहीं है। सक्रिय होने पर फिर साइन इन करें।')}</p></div>
+      <div class="card" id="inactiveNote"><p>${message}</p>${next}</div>
       <div class="card"><h3>${tr('Account', 'खाता')}</h3>
         <p class="sub">${tr('You can review the Terms of Service and Privacy Policy, or delete this account.', 'आप सेवा की शर्तें और गोपनीयता नीति देख सकते हैं, या यह खाता हटा सकते हैं।')}</p>
         <p class="legal"><a href="terms.html">${tr('Terms of Service', 'सेवा की शर्तें')}</a> · <a href="privacy.html">${tr('Privacy Policy', 'गोपनीयता नीति')}</a></p>
@@ -1477,6 +1503,8 @@
     if (leave) leave.onclick = switchToUser;
     const remove = $('#deleteAstro');
     if (remove) remove.onclick = () => openAstroDelete(sessionStorage.getItem('dr-astro-token') || '');
+    const again = $('#recheckPlan');
+    if (again) again.onclick = () => render();
   }
   function seekerLabel(session) {
     return (session && session.seeker_name) || tr('Seeker', 'साधक');
@@ -1999,7 +2027,7 @@
     }
     sessionStorage.setItem('dr-astro-status', me.status || '');
     if (nativeShell() && listingInactive(money)) {
-      showInactiveAstro(body, me);
+      showInactiveAstro(body, me, money);
       return;
     }
     if (me.status === 'approved') {
