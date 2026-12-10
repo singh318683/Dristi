@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 import db
 import connect_demo
 import connect_money as money
+import alerts
 
 log = logging.getLogger("drishti.connect")
 
@@ -149,6 +150,14 @@ def ensure(con) -> None:
             session_id text,
             reason text not null,
             created text not null)""",
+        """create table if not exists ac_rating(
+            id text primary key,
+            session_id text not null unique,
+            astrologer_id text not null,
+            device text not null,
+            stars int not null,
+            comment text not null default '',
+            created text not null)""",
         """create table if not exists ac_apple_question(
             transaction_id text primary key,
             device text not null,
@@ -170,8 +179,10 @@ def ensure(con) -> None:
     _add_column(con, "ac_payment", "refunded_cents", "refunded_cents int not null default 0")
     _add_column(con, "ac_wallet", "demo_cents", "demo_cents int not null default 0")
     _add_column(con, "ac_astrologer", "demo", "demo int not null default 0")
+    _add_column(con, "ac_report", "reviewed", "reviewed int not null default 0")
     con.execute("create unique index if not exists ac_session_idem on ac_session(device, idem_key)")
     con.execute("create index if not exists ac_message_session on ac_message(session_id, id)")
+    con.execute("create index if not exists ac_rating_astro on ac_rating(astrologer_id, created)")
     con.execute("create index if not exists ac_ledger_tx on ac_ledger(tx_id)")
     con.execute("create index if not exists ac_ledger_account on ac_ledger(account, id)")
 
@@ -500,9 +511,33 @@ def set_online(astrologer_id: str, online: bool) -> dict:
     return {"online": bool(online)}
 
 
-def _astro_public(row) -> dict:
+MIN_RATINGS = 3
+
+
+def rating_tenths_avg(count: int, total: int) -> int:
+    """Average stars in tenths, rounded half up, using integers only."""
+    if count <= 0:
+        return 0
+    return (total * 20 + count) // (2 * count)
+
+
+def rating_text(count: int, total: int) -> str:
+    """"4.6 ★ (12)" once there are enough ratings, otherwise "New"."""
+    if count < MIN_RATINGS:
+        return "New"
+    tenths = rating_tenths_avg(count, total)
+    return f"{tenths // 10}.{tenths % 10} ★ ({count})"
+
+
+def _rating_stats(con) -> dict:
+    rows = con.execute("select astrologer_id, count(*), sum(stars) from ac_rating group by astrologer_id").fetchall()
+    return {r[0]: (int(r[1]), int(r[2] or 0)) for r in rows}
+
+
+def _astro_public(row, stats: dict | None = None) -> dict:
     astro_id, name, specialties, languages, years, rate_cents, rating, online, status = row[:9]
     photo = row[9] if len(row) > 9 else ""
+    count, total = (stats or {}).get(astro_id, (0, 0))
     specs = json.loads(specialties or "[]")
     langs = json.loads(languages or "[]")
     return {
@@ -516,7 +551,9 @@ def _astro_public(row) -> dict:
         "rate_cents": rate_cents,
         "rate_label": money.money_label(rate_cents, per_minute=True),
         "rating_tenths": rating,
-        "rating_label": "New" if not rating else f"{rating // 10}.{rating % 10}",
+        "rating_label": rating_text(count, total),
+        "rating_count": count,
+        "rating_avg": (rating_tenths_avg(count, total) / 10) if count >= MIN_RATINGS else None,
         "online": bool(online),
         "status": status,
     }
@@ -534,11 +571,12 @@ def list_astrologers(device: str) -> list[dict]:
             (device,)).fetchall()
         moment = now()
         visible = [row for row in rows if row[0] != connect_demo.DEMO_ID and _plan_live(row[10], row[11], row[12], row[13], moment)]
-        listed = [_astro_public(row) for row in visible]
+        stats = _rating_stats(con)
+        listed = [_astro_public(row, stats) for row in visible]
         if _demo_visible(con, device) and not _demo_blocked(con, device):
             demo = _demo_row(con)
             if demo:
-                card = _astro_public(demo)
+                card = _astro_public(demo, stats)
                 card["demo"] = True
                 card["online"] = True
                 listed.append(card)
@@ -551,9 +589,10 @@ def admin_list() -> list[dict]:
         rows = con.execute(
             """select id, name, specialties, languages, years, rate_cents, rating_tenths, online, status, photo, email, plan_status
                from ac_astrologer order by created""").fetchall()
+        stats = _rating_stats(con)
     out = []
     for row in rows:
-        item = _astro_public(row[:10])
+        item = _astro_public(row[:10], stats)
         item["email"] = row[10]
         item["plan_status"] = row[11]
         out.append(item)
@@ -1259,10 +1298,92 @@ def report(device: str, astrologer_id: str, session_id: str | None, reason: str)
     with db.connect() as con:
         ensure(con)
         report_id = "rep_" + secrets.token_hex(6)
+        created = _iso()
         con.execute(
             "insert into ac_report(id, device, astrologer_id, session_id, reason, created) values(?,?,?,?,?,?)",
-            (report_id, device, astrologer_id, session_id, reason, _iso()))
+            (report_id, device, astrologer_id, session_id, reason, created))
+        name_row = con.execute("select name from ac_astrologer where id=?", (astrologer_id,)).fetchone()
+    # After the report is saved. A mail problem never fails the report.
+    try:
+        alerts.report_alert(report_id, name_row[0] if name_row else "", astrologer_id, session_id or "", reason, created, device)
+    except Exception as err:  # noqa: BLE001
+        log.warning("report alert failed: %s", type(err).__name__)
     return {"id": report_id}
+
+
+def rate_session(device: str, session_id: str, stars: int, comment: str = "") -> dict:
+    """One 1 to 5 star rating per finished session, only from the device that paid for it."""
+    if isinstance(stars, bool) or not isinstance(stars, int) or not 1 <= stars <= 5:
+        raise ConnectError("bad_rating", 400)
+    comment = (comment or "").strip()[:300]
+    with db.connect() as con:
+        ensure(con)
+        row = _session_row(con, session_id)
+        if not row:
+            raise ConnectError("not_found", 404)
+        item = _as_dict(con, row)
+        if not device or device != item["device"]:
+            raise ConnectError("unauthorized", 401)
+        if item["status"] != "ended":
+            raise ConnectError("not_ended", 409)
+        if not item.get("started_at") or item["astrologer_id"] == connect_demo.DEMO_ID:
+            raise ConnectError("not_ratable", 409)
+        cur = con.execute(
+            """insert into ac_rating(id, session_id, astrologer_id, device, stars, comment, created)
+               values(?,?,?,?,?,?,?) on conflict(session_id) do nothing""",
+            ("rat_" + secrets.token_hex(6), session_id, item["astrologer_id"], device, stars, comment, _iso()))
+        if cur.rowcount == 0:
+            raise ConnectError("already_rated", 409)
+        count, total = _rating_stats(con).get(item["astrologer_id"], (0, 0))
+    return {"ok": True, "stars": stars, "rating_label": rating_text(count, total)}
+
+
+def admin_reports(limit: int = 200) -> list[dict]:
+    with db.connect() as con:
+        ensure(con)
+        rows = con.execute(
+            """select r.id, r.created, r.astrologer_id, a.name, r.reason, r.session_id, r.reviewed
+               from ac_report r left join ac_astrologer a on a.id=r.astrologer_id
+               order by r.created desc limit ?""", (int(limit),)).fetchall()
+    return [{
+        "id": r[0], "created": r[1], "astrologer_id": r[2], "astrologer_name": r[3] or "",
+        "reason": r[4], "session_id": r[5] or "", "reviewed": bool(r[6]),
+    } for r in rows]
+
+
+def admin_review_report(report_id: str, reviewed: bool) -> dict:
+    with db.connect() as con:
+        ensure(con)
+        cur = con.execute("update ac_report set reviewed=? where id=?", (1 if reviewed else 0, report_id))
+        if cur.rowcount == 0:
+            raise ConnectError("not_found", 404)
+    return {"id": report_id, "reviewed": bool(reviewed)}
+
+
+def admin_ratings(limit: int = 100) -> dict:
+    """Per-astrologer averages plus the newest 1 and 2 star ratings with their comments."""
+    with db.connect() as con:
+        ensure(con)
+        stats = _rating_stats(con)
+        names = {r[0]: r[1] for r in con.execute("select id, name from ac_astrologer").fetchall()}
+        low = con.execute(
+            """select id, created, astrologer_id, session_id, stars, comment from ac_rating
+               where stars<=2 order by created desc limit ?""", (int(limit),)).fetchall()
+    summary = []
+    for astro_id, (count, total) in stats.items():
+        tenths = rating_tenths_avg(count, total)
+        summary.append({
+            "astrologer_id": astro_id, "astrologer_name": names.get(astro_id, ""), "count": count,
+            "average": f"{tenths // 10}.{tenths % 10}", "label": rating_text(count, total),
+        })
+    summary.sort(key=lambda item: (item["average"], item["astrologer_name"]))
+    return {
+        "summary": summary,
+        "low": [{
+            "id": r[0], "created": r[1], "astrologer_id": r[2], "astrologer_name": names.get(r[2], ""),
+            "session_id": r[3], "stars": r[4], "comment": r[5],
+        } for r in low],
+    }
 
 
 def block(device: str, astrologer_id: str) -> dict:
@@ -1366,6 +1487,7 @@ def delete_device(device: str, refund_fn=None) -> dict:
         con.execute("update ac_ledger set account=? where account=?", ("demo:removed", "demo:" + device))
         con.execute("update ac_payment set device='' where device=?", (device,))
         con.execute("update ac_report set device='' where device=?", (device,))
+        con.execute("update ac_rating set device='' where device=?", (device,))
         con.execute("update ac_apple_question set device='' where device=?", (device,))
         con.execute("delete from ac_block where device=?", (device,))
     return {

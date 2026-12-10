@@ -506,7 +506,8 @@
           if (window.toast) toast(missed
             ? tr('No one accepted in time. Your hold was returned.', 'समय पर कोई स्वीकार नहीं किया। होल्ड लौटा दी गई।')
             : tr('Session ended', 'सत्र समाप्त') + ' · ' + (view.cost_label || ''));
-          closeSheet();
+          if (ratable(view)) openRating(view);
+          else closeSheet();
         }
         return;
       }
@@ -1043,12 +1044,70 @@
     paintClock();
     if (session.status === 'active') joinVoice();
   }
-  async function finish() {
+  async function finish(opts) {
     if (!live) return;
     const id = live.id;
     stop();
-    await api('/api/connect/sessions/' + id + '/end', {device: DEVICE});
-    closeSheet();
+    const view = await api('/api/connect/sessions/' + id + '/end', {device: DEVICE});
+    if (!(opts && opts.rate === false) && ratable(view)) openRating(view);
+    else closeSheet();
+  }
+  // Only a customer, only after the session really started, never the review demo.
+  function ratable(view) {
+    return !!(view && view.status === 'ended' && view.started_at && !view.demo
+      && view.end_reason !== 'unanswered' && view.device === DEVICE && view.astrologer_id);
+  }
+  function openRating(session) {
+    const name = session.astrologer_name || tr('your astrologer', 'आपके ज्योतिषी');
+    const labels = [
+      tr('Poor', 'खराब'), tr('Fair', 'ठीक-ठाक'), tr('Good', 'अच्छा'), tr('Very good', 'बहुत अच्छा'), tr('Excellent', 'बहुत बढ़िया'),
+    ];
+    sheet(`<div class="sheet connect" role="dialog" aria-modal="true" aria-labelledby="rateTitleConnect">
+      <button type="button" class="sheet-handle" aria-label="${tr('Drag down to close', 'बंद करने के लिए नीचे खींचें')}"><i></i></button>
+      <h3 id="rateTitleConnect">${tr('How was your session?', 'आपका सत्र कैसा रहा?')}</h3>
+      <p class="sub">${tr('Rate', 'रेटिंग दें')} ${esc(name)}</p>
+      <div class="connect-stars" id="rateStars" role="radiogroup" aria-label="${tr('Stars', 'सितारे')}">${[1, 2, 3, 4, 5].map(n =>
+        `<button type="button" role="radio" aria-checked="false" data-stars="${n}" aria-label="${n} ${tr('of 5', '/ 5')} · ${esc(labels[n - 1])}">★</button>`).join('')}</div>
+      <p class="small muted connect-stars-note" id="rateNote" aria-live="polite">&nbsp;</p>
+      <textarea class="input" id="rateComment" rows="3" maxlength="300" aria-label="${tr('Add a comment (optional)', 'टिप्पणी जोड़ें (वैकल्पिक)')}" placeholder="${tr('Add a comment (optional)', 'टिप्पणी जोड़ें (वैकल्पिक)')}"></textarea>
+      <button type="button" class="btn block" id="rateSend" disabled>${tr('Submit', 'भेजें')}</button>
+      <button type="button" class="btn quiet block" id="rateSkip">${tr('Skip', 'छोड़ें')}</button>
+    </div>`);
+    let picked = 0;
+    const stars = Array.prototype.slice.call(document.querySelectorAll('#rateStars [data-stars]'));
+    stars.forEach(b => b.onclick = () => {
+      picked = Number(b.dataset.stars);
+      stars.forEach(x => {
+        const lit = Number(x.dataset.stars) <= picked;
+        x.classList.toggle('on', lit);
+        x.setAttribute('aria-checked', Number(x.dataset.stars) === picked ? 'true' : 'false');
+      });
+      $('#rateNote').textContent = labels[picked - 1];
+      $('#rateSend').disabled = false;
+    });
+    $('#rateSkip').onclick = () => closeSheet();
+    $('#rateSend').onclick = () => {
+      if (!picked) return;
+      const button = $('#rateSend');
+      button.disabled = true;
+      api('/api/connect/ratings', {
+        device: DEVICE,
+        session_id: session.id,
+        stars: picked,
+        comment: (($('#rateComment') && $('#rateComment').value) || '').trim().slice(0, 300),
+      }).then(() => {
+        closeSheet();
+        if (window.toast) toast(tr('Thanks for your feedback', 'आपकी प्रतिक्रिया के लिए धन्यवाद'));
+      }).catch(err => {
+        if (err && err.code === 'already_rated') {
+          closeSheet();
+          if (window.toast) toast(tr('You already rated this session', 'आप इस सत्र को पहले ही रेटिंग दे चुके हैं'));
+          return;
+        }
+        button.disabled = false;
+        showErr(err);
+      });
+    };
   }
   function openReport(session, auth) {
     const choices = [
@@ -1090,7 +1149,7 @@
   async function block(session) {
     await api('/api/connect/block', {device: DEVICE, astrologer_id: session.astrologer_id});
     if (window.toast) toast(tr('Astrologer blocked', 'ज्योतिषी ब्लॉक हो गए'));
-    finish().catch(showErr);
+    finish({rate: false}).catch(showErr);
   }
   function portalRoot(title) {
     const root = document.getElementById('root');
@@ -1798,6 +1857,31 @@
     if (status === 'removed') return 'tag bad';
     return 'tag';
   }
+  function adminWhen(iso) {
+    return String(iso || '').slice(0, 16).replace('T', ' ');
+  }
+  function adminReportsHtml(reports) {
+    const open = reports.filter(r => !r.reviewed).length;
+    const rows = reports.map(r => `<div class="card admin-report" data-report="${esc(r.id)}" data-reviewed="${r.reviewed ? '1' : '0'}">
+      <b>${esc(r.astrologer_name || r.astrologer_id)}</b> <span class="${r.reviewed ? 'tag good' : 'tag warn'}">${r.reviewed ? tr('Reviewed', 'देख लिया') : tr('New', 'नया')}</span>
+      <p>${esc(r.reason)}</p>
+      <p class="small muted">${esc(adminWhen(r.created))} UTC · ${tr('Session', 'सत्र')} ${esc(r.session_id || '-')}</p>
+      <div class="admin-acts"><button type="button" class="btn quiet" data-review="${esc(r.id)}" data-to="${r.reviewed ? '0' : '1'}">${r.reviewed ? tr('Mark as new', 'नया चिह्नित करें') : tr('Mark as reviewed', 'देख लिया चिह्नित करें')}</button></div>
+    </div>`).join('') || `<p class="small muted">${tr('No reports.', 'कोई रिपोर्ट नहीं।')}</p>`;
+    return `<h3 class="admin-h" id="adminReports">${tr('Reports', 'रिपोर्ट')} (${open} ${tr('new', 'नई')})</h3>${rows}`;
+  }
+  function adminRatingsHtml(data) {
+    const summary = (data && data.summary || []).map(s => `<li><b>${esc(s.astrologer_name || s.astrologer_id)}</b> · ${esc(s.average)} ★ (${esc(s.count)})</li>`).join('');
+    const low = (data && data.low || []).map(r => `<div class="card">
+      <b>${esc(r.astrologer_name || r.astrologer_id)}</b> <span class="tag bad">${'★'.repeat(Number(r.stars) || 0)}</span>
+      ${r.comment ? `<p>${esc(r.comment)}</p>` : ''}
+      <p class="small muted">${esc(adminWhen(r.created))} UTC · ${tr('Session', 'सत्र')} ${esc(r.session_id || '-')}</p>
+    </div>`).join('');
+    return `<h3 class="admin-h">${tr('Ratings', 'रेटिंग')}</h3>
+      ${summary ? `<ul class="admin-ratings">${summary}</ul>` : `<p class="small muted">${tr('No ratings yet.', 'अभी कोई रेटिंग नहीं।')}</p>`}
+      <h4 class="admin-h">${tr('Low ratings (1 to 2 stars)', 'कम रेटिंग (1 से 2 सितारे)')}</h4>
+      ${low || `<p class="small muted">${tr('None.', 'कोई नहीं।')}</p>`}`;
+  }
   async function renderAdmin() {
     stopPortalPoll();
     const body = portalRoot(tr('Admin', 'एडमिन'));
@@ -1813,7 +1897,7 @@
     let data;
     try { data = await api('/api/connect/admin/astrologers', null, token); }
     catch (e) { sessionStorage.removeItem('dr-admin-token'); body.innerHTML = `<p>${tr('That token was not accepted.', 'वह टोकन स्वीकार नहीं हुआ।')}</p>`; return; }
-    body.innerHTML = (data.astrologers || []).map(a => {
+    const astroHtml = (data.astrologers || []).map(a => {
       const label = adminStatusLabel(a.status);
       const actions = adminActions(a.status).map(item =>
         `<button type="button" class="btn${item.quiet ? ' quiet' : ''}" data-act="${esc(item.act)}">${tr(item.label[0], item.label[1])}</button>`
@@ -1826,6 +1910,18 @@
       <div class="admin-acts">${actions}${reset}</div>
     </div>`;
     }).join('') || `<p>${tr('No applications.', 'कोई आवेदन नहीं।')}</p>`;
+    let reports = [];
+    let ratings = {summary: [], low: []};
+    try { reports = (await api('/api/connect/admin/reports', null, token)).reports || []; } catch (e) { /* older server: no reports yet */ }
+    try { ratings = await api('/api/connect/admin/ratings', null, token); } catch (e) { /* older server: no ratings yet */ }
+    body.innerHTML = astroHtml + adminReportsHtml(reports) + adminRatingsHtml(ratings);
+    document.querySelectorAll('#portalBody [data-review]').forEach(b => b.onclick = async () => {
+      b.disabled = true;
+      try {
+        await api('/api/connect/admin/reports/' + encodeURIComponent(b.dataset.review), {reviewed: b.dataset.to === '1'}, token);
+        render();
+      } catch (err) { b.disabled = false; showErr(err); }
+    });
     document.querySelectorAll('#portalBody [data-reset]').forEach(b => b.onclick = async () => {
       const card = b.closest('[data-id]');
       try {

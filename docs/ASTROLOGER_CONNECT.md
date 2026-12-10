@@ -45,3 +45,22 @@ Of the gross, Drishti takes `PLATFORM_COMMISSION_RATE` and the provider the rema
 Payouts are Stripe Connect Express, weekly, after the 7-day hold, for at least $1. Razorpay Route is still only a later India option.
 
 Chat is polled so it runs on Vercel. Voice is LiveKit. No phone numbers are exchanged.
+
+## Ratings, reports, and the report email
+
+- After a session that really started (chat or voice), the customer sees a 1 to 5 star sheet with an optional comment (300 characters). It can be skipped. One rating per session, only from the device that paid for it (table `ac_rating`, unique on the session).
+- An astrologer card shows `4.6 ★ (12)` once it has 3 ratings, and `New` before that. `ac_astrologer.rating_tenths` is no longer shown and is left untouched.
+- The admin page (`#admin`) lists reports newest first with a reviewed toggle (`ac_report.reviewed`), a rating summary per astrologer, and the 1 and 2 star ratings with comments.
+- Account deletion clears the device on ratings the same way it does on reports.
+- Each new report sends one email to `info@ikshana-solutions.com` (change with `ALERT_EMAIL_TO`). Add these to every Vercel project that serves the app (dristi and drishti-ios):
+
+| Variable | Value |
+| --- | --- |
+| `ALERT_SMTP_HOST` | smtp.gmail.com |
+| `ALERT_SMTP_PORT` | 587 |
+| `ALERT_SMTP_USER` | the Gmail address that sends |
+| `ALERT_SMTP_PASSWORD` | a Gmail app password |
+| `ALERT_SMTP_FROM` | optional, defaults to the user |
+| `ALERT_EMAIL_TO` | optional, defaults to info@ikshana-solutions.com |
+
+  Each `ALERT_SMTP_*` falls back to the `SMTP_*` variable of the same name. Setting `SMTP_HOST` also turns on the sign-in link email, so use the `ALERT_` names. With no host set nothing is sent. A mail error is logged and never fails the report, and the request waits at most 8 seconds.
