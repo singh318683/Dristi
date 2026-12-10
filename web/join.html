@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Drishti · Astrologer sign-up</title>
+<style>
+:root{
+  --bg:#FAF7F2; --surface:#FFFFFF; --sunk:#F3EEE6; --line:#E8E1D6; --line-strong:#D9CFC0;
+  --ink:#1F1B16; --muted:#5F584F; --faint:#8A8178;
+  --primary:#B35A00; --on-primary:#FFFFFF; --primary-tint:#FDF1DE; --on-tint:#8F4700; --primary-line:#F1D3A8;
+  --accent:#4B4789; --good:#2E7D4F; --good-tint:#E6F3EB; --bad:#B3261E; --bad-tint:#FBE9E7;
+  --body:Arial,"Helvetica Neue",Helvetica,"Noto Sans Devanagari","Kohinoor Devanagari","Mangal",sans-serif;
+  --shadow:0 1px 2px rgba(31,27,22,.05),0 4px 16px -8px rgba(31,27,22,.14);
+}
+*{box-sizing:border-box}
+body{margin:0;font-family:var(--body);background:var(--bg);color:var(--ink);line-height:1.55}
+.wrap{max-width:560px;margin:0 auto;padding:24px 18px 48px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px}
+.brand{font-size:22px;font-weight:700;color:var(--accent)}
+.brand span{color:#F08A1C}
+.lang{display:inline-flex;border:1.5px solid var(--line-strong);border-radius:999px;overflow:hidden;background:var(--surface)}
+.lang button{border:0;background:transparent;padding:6px 14px;font:inherit;font-size:14px;color:var(--muted);cursor:pointer}
+.lang button[aria-pressed="true"]{background:var(--primary-tint);color:var(--on-tint);font-weight:700}
+h1{font-size:26px;line-height:1.25;margin:0 0 6px;color:var(--ink)}
+.lead{margin:0 0 18px;color:var(--muted)}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:18px 16px;box-shadow:var(--shadow)}
+.field{margin-bottom:14px}
+label.lbl{display:block;font-weight:700;font-size:14px;margin-bottom:6px}
+.hint{font-size:13px;color:var(--muted);margin:4px 0 0}
+.input{width:100%;min-height:50px;border:1.5px solid var(--line-strong);border-radius:12px;padding:10px 14px;background:var(--surface);font:inherit;font-size:16px;color:var(--ink)}
+textarea.input{resize:vertical;min-height:96px}
+.input:focus{outline:2px solid var(--primary-line);border-color:var(--primary)}
+.rate{display:flex;align-items:center;gap:8px}
+.rate .cur{font-size:18px;font-weight:700;color:var(--muted)}
+.agree{display:flex;gap:10px;align-items:flex-start;font-size:15px;margin:6px 0 16px}
+.agree input{width:20px;height:20px;margin-top:2px;accent-color:var(--primary);flex:0 0 auto}
+a{color:var(--primary)}
+.btn{display:inline-flex;align-items:center;justify-content:center;width:100%;min-height:50px;border:0;border-radius:14px;padding:0 20px;font:inherit;font-weight:700;font-size:16px;background:var(--primary);color:var(--on-primary);cursor:pointer}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.err{display:none;background:var(--bad-tint);color:var(--bad);border-radius:12px;padding:10px 14px;margin:0 0 14px;font-size:15px}
+.err.show{display:block}
+.steps{margin:18px 0 0;padding:0;list-style:none;counter-reset:s}
+.steps li{counter-increment:s;display:flex;gap:12px;margin:0 0 12px;color:var(--muted);font-size:15px}
+.steps li::before{content:counter(s);flex:0 0 26px;height:26px;border-radius:50%;background:var(--primary-tint);color:var(--on-tint);font-weight:700;display:flex;align-items:center;justify-content:center;font-size:14px}
+.done{text-align:center}
+.done .tick{width:64px;height:64px;border-radius:50%;background:var(--good-tint);color:var(--good);display:flex;align-items:center;justify-content:center;font-size:34px;margin:4px auto 14px}
+.done h2{margin:0 0 10px;font-size:22px}
+.done p{margin:0 0 10px}
+.preview{display:none;width:72px;height:72px;border-radius:50%;object-fit:cover;border:1px solid var(--line);margin-top:8px}
+.preview.show{display:block}
+.foot{margin-top:22px;font-size:13px;color:var(--faint);text-align:center}
+[hidden]{display:none !important}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div class="brand"><span>दृष्टि</span> Drishti</div>
+    <div class="lang" role="group" aria-label="Language">
+      <button type="button" data-lang="en" aria-pressed="true">English</button>
+      <button type="button" data-lang="hi" aria-pressed="false">हिन्दी</button>
+    </div>
+  </div>
+
+  <div id="formView">
+    <h1 data-en="Register as a live astrologer" data-hi="लाइव ज्योतिषी के रूप में पंजीकरण करें">Register as a live astrologer</h1>
+    <p class="lead" data-en="Apply to take live chat and call sessions with Drishti users. We review every application." data-hi="दृष्टि उपयोगकर्ताओं के साथ लाइव चैट और कॉल सत्र लेने के लिए आवेदन करें। हम हर आवेदन की समीक्षा करते हैं।">Apply to take live chat and call sessions with Drishti users. We review every application.</p>
+
+    <form class="card" id="joinForm" novalidate>
+      <p class="err" id="joinErr" role="alert"></p>
+      <div class="field">
+        <label class="lbl" for="regName" data-en="Name" data-hi="नाम">Name</label>
+        <input class="input" id="regName" autocomplete="name" maxlength="80">
+      </div>
+      <div class="field">
+        <label class="lbl" for="regEmail" data-en="Email" data-hi="ईमेल">Email</label>
+        <input class="input" id="regEmail" type="email" autocomplete="username" inputmode="email">
+      </div>
+      <div class="field">
+        <label class="lbl" for="regPass" data-en="Password" data-hi="पासवर्ड">Password</label>
+        <input class="input" id="regPass" type="password" autocomplete="new-password" minlength="8">
+        <p class="hint" data-en="At least 8 characters. You'll use this to sign in to the Drishti app." data-hi="कम से कम 8 अक्षर। इसी से आप दृष्टि ऐप में साइन इन करेंगे।">At least 8 characters. You'll use this to sign in to the Drishti app.</p>
+      </div>
+      <div class="field">
+        <label class="lbl" for="regLang" data-en="Languages" data-hi="भाषाएँ">Languages</label>
+        <input class="input" id="regLang" data-ph-en="e.g. Hindi, English" data-ph-hi="जैसे हिन्दी, अंग्रेज़ी" placeholder="e.g. Hindi, English">
+        <p class="hint" data-en="Separate with commas." data-hi="अल्पविराम से अलग करें।">Separate with commas.</p>
+      </div>
+      <div class="field">
+        <label class="lbl" for="regSpec" data-en="Specialities" data-hi="विशेषज्ञता">Specialities</label>
+        <input class="input" id="regSpec" data-ph-en="e.g. Career, Marriage, Vastu" data-ph-hi="जैसे करियर, विवाह, वास्तु" placeholder="e.g. Career, Marriage, Vastu">
+      </div>
+      <div class="field">
+        <label class="lbl" for="regYears" data-en="Years of experience" data-hi="अनुभव (वर्ष)">Years of experience</label>
+        <input class="input" id="regYears" inputmode="numeric">
+      </div>
+      <div class="field">
+        <label class="lbl" for="regBio" data-en="A short bio" data-hi="छोटा परिचय">A short bio</label>
+        <textarea class="input" id="regBio" rows="3" maxlength="500"></textarea>
+      </div>
+      <div class="field">
+        <label class="lbl" for="regRate" data-en="Your rate per minute (US dollars)" data-hi="आपका प्रति मिनट शुल्क (US डॉलर)">Your rate per minute (US dollars)</label>
+        <div class="rate"><span class="cur">$</span><input class="input" id="regRate" inputmode="decimal" data-ph-en="e.g. 1.50" data-ph-hi="जैसे 1.50" placeholder="e.g. 1.50"></div>
+        <p class="hint" data-en="Same rate for chat and call. Between $0.30 and $5.00. You keep 95%." data-hi="चैट और कॉल का एक ही शुल्क। $0.30 से $5.00 के बीच। आप 95% रखते हैं।">Same rate for chat and call. Between $0.30 and $5.00. You keep 95%.</p>
+      </div>
+      <div class="field">
+        <label class="lbl" for="regPhoto" data-en="Photo (optional)" data-hi="फ़ोटो (वैकल्पिक)">Photo (optional)</label>
+        <input class="input" id="regPhoto" type="file" accept="image/*" style="padding-top:12px">
+        <img class="preview" id="photoPreview" alt="">
+      </div>
+      <label class="agree"><input type="checkbox" id="regAgree"> <span><span data-en="I agree to the" data-hi="मैं सहमत हूँ">I agree to the</span> <a href="/terms.html" target="_blank" rel="noopener" data-en="Terms of Service" data-hi="सेवा की शर्तें">Terms of Service</a> <span data-en="and" data-hi="और">and</span> <a href="/privacy.html" target="_blank" rel="noopener" data-en="Privacy Policy" data-hi="गोपनीयता नीति">Privacy Policy</a>.</span></label>
+      <button class="btn" type="submit" id="regSubmit" disabled data-en="Create account" data-hi="खाता बनाएँ">Create account</button>
+    </form>
+
+    <ol class="steps">
+      <li data-en="Send this form." data-hi="यह फ़ॉर्म भेजें।">Send this form.</li>
+      <li data-en="We review your application and email you once you're approved." data-hi="हम आपके आवेदन की समीक्षा करते हैं और स्वीकृति मिलने पर आपको ईमेल करते हैं।">We review your application and email you once you're approved.</li>
+      <li data-en="Sign in from the Drishti app: Astrologer &gt; Sign in." data-hi="दृष्टि ऐप से साइन इन करें: ज्योतिषी &gt; साइन इन।">Sign in from the Drishti app: Astrologer &gt; Sign in.</li>
+    </ol>
+  </div>
+
+  <div id="doneView" class="card done" hidden>
+    <div class="tick" aria-hidden="true">✓</div>
+    <h2 data-en="Thanks, your application is under review." data-hi="धन्यवाद, आपका आवेदन समीक्षा में है।">Thanks, your application is under review.</h2>
+    <p data-en="We'll email you once you're approved. Then sign in from the Drishti app (Astrologer &gt; Sign in)." data-hi="स्वीकृति मिलने पर हम आपको ईमेल करेंगे। फिर दृष्टि ऐप से साइन इन करें (ज्योतिषी &gt; साइन इन)।">We'll email you once you're approved. Then sign in from the Drishti app (Astrologer &gt; Sign in).</p>
+  </div>
+
+  <p class="foot">Ikshana Solutions LLC · <a href="/support.html" data-en="Support" data-hi="सहायता">Support</a></p>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var lang = 'en';
+  try {
+    var saved = localStorage.getItem('dr-join-lang');
+    if (saved === 'hi' || saved === 'en') lang = saved;
+    else if ((navigator.language || '').toLowerCase().indexOf('hi') === 0) lang = 'hi';
+  } catch (e) {}
+
+  function t(en, hi) { return lang === 'hi' ? hi : en; }
+  function applyLang() {
+    document.documentElement.lang = lang;
+    document.querySelectorAll('[data-en]').forEach(function (el) {
+      el.textContent = lang === 'hi' ? (el.getAttribute('data-hi') || el.getAttribute('data-en')) : el.getAttribute('data-en');
+    });
+    document.querySelectorAll('[data-ph-en]').forEach(function (el) {
+      el.placeholder = lang === 'hi' ? el.getAttribute('data-ph-hi') : el.getAttribute('data-ph-en');
+    });
+    document.querySelectorAll('.lang button').forEach(function (b) {
+      b.setAttribute('aria-pressed', b.getAttribute('data-lang') === lang ? 'true' : 'false');
+    });
+    document.title = t('Drishti · Astrologer sign-up', 'दृष्टि · ज्योतिषी पंजीकरण');
+  }
+  document.querySelectorAll('.lang button').forEach(function (b) {
+    b.onclick = function () {
+      lang = b.getAttribute('data-lang');
+      try { localStorage.setItem('dr-join-lang', lang); } catch (e) {}
+      applyLang();
+      if (lastErr) showErr(lastErr[0], lastErr[1]);
+    };
+  });
+
+  var $ = function (s) { return document.querySelector(s); };
+  var form = $('#joinForm');
+  var agree = $('#regAgree');
+  var submit = $('#regSubmit');
+  var errBox = $('#joinErr');
+  var lastErr = null;
+  var photoData = '';
+  var sending = false;
+
+  function showErr(en, hi) {
+    lastErr = [en, hi];
+    errBox.textContent = t(en, hi);
+    errBox.classList.add('show');
+    errBox.scrollIntoView({block: 'center', behavior: 'smooth'});
+  }
+  function clearErr() { lastErr = null; errBox.classList.remove('show'); errBox.textContent = ''; }
+
+  agree.onchange = function () { submit.disabled = !agree.checked || sending; };
+
+  // Shrink the photo in the browser so the upload stays small.
+  function shrink(file) {
+    return new Promise(function (resolve) {
+      if (!file) return resolve('');
+      var reader = new FileReader();
+      reader.onerror = function () { resolve(''); };
+      reader.onload = function () {
+        var src = String(reader.result || '');
+        var img = new Image();
+        img.onerror = function () { resolve(src.length <= 200000 ? src : ''); };
+        img.onload = function () {
+          try {
+            var max = 480;
+            var scale = Math.min(1, max / Math.max(img.width, img.height));
+            var canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round(img.width * scale));
+            canvas.height = Math.max(1, Math.round(img.height * scale));
+            canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+            var out = canvas.toDataURL('image/jpeg', 0.82);
+            if (out.length > 200000) out = canvas.toDataURL('image/jpeg', 0.6);
+            resolve(out.length <= 200000 ? out : '');
+          } catch (e) { resolve(src.length <= 200000 ? src : ''); }
+        };
+        img.src = src;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+  $('#regPhoto').onchange = function () {
+    var file = this.files && this.files[0];
+    shrink(file).then(function (data) {
+      photoData = data;
+      var prev = $('#photoPreview');
+      if (data) { prev.src = data; prev.classList.add('show'); }
+      else { prev.removeAttribute('src'); prev.classList.remove('show'); }
+      if (file && !data) showErr('That photo is too large. Please choose a smaller image.', 'यह फ़ोटो बहुत बड़ी है। कृपया छोटी फ़ोटो चुनें।');
+    });
+  };
+
+  function list(value) { return String(value || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean); }
+
+  var ERRORS = {
+    email_taken: ['An account with this email already exists.', 'इस ईमेल से एक खाता पहले से मौजूद है।'],
+    bad_application: ['Please check your name, email and password. The password needs at least 8 characters.', 'कृपया अपना नाम, ईमेल और पासवर्ड जाँचें। पासवर्ड कम से कम 8 अक्षर का होना चाहिए।'],
+    bad_rate: ['Enter a per-minute rate between $0.30 and $5.00.', 'प्रति मिनट दर $0.30 से $5.00 के बीच डालें।'],
+    invalid_rate: ['Enter a per-minute rate between $0.30 and $5.00.', 'प्रति मिनट दर $0.30 से $5.00 के बीच डालें।'],
+    signup_not_in_app: ['Please open this page in a web browser to sign up.', 'पंजीकरण के लिए कृपया यह पेज वेब ब्राउज़र में खोलें।'],
+    connect_disabled: ['Astrologer sign-up is not open right now. Please try again later.', 'ज्योतिषी पंजीकरण अभी खुला नहीं है। कृपया बाद में फिर कोशिश करें।'],
+    connect_unavailable: ['Astrologer sign-up is not available right now. Please try again later.', 'ज्योतिषी पंजीकरण अभी उपलब्ध नहीं है। कृपया बाद में फिर कोशिश करें।']
+  };
+
+  form.onsubmit = function (e) {
+    e.preventDefault();
+    if (sending) return;
+    clearErr();
+    if (!agree.checked) {
+      showErr('Agree to the Terms of Service and Privacy Policy to continue.', 'जारी रखने के लिए सेवा की शर्तें और गोपनीयता नीति मानें।');
+      return;
+    }
+    var name = $('#regName').value.trim();
+    var email = $('#regEmail').value.trim();
+    var pass = $('#regPass').value;
+    if (name.length < 2) { showErr('Please enter your name.', 'कृपया अपना नाम डालें।'); return; }
+    if (email.indexOf('@') < 1 || email.indexOf('.') < 0) { showErr('Please enter a valid email.', 'कृपया सही ईमेल डालें।'); return; }
+    if (pass.length < 8) { showErr('The password needs at least 8 characters.', 'पासवर्ड कम से कम 8 अक्षर का होना चाहिए।'); return; }
+    var yearsRaw = $('#regYears').value.trim();
+    var years = yearsRaw === '' ? 0 : Number(yearsRaw);
+    if (!isFinite(years) || years < 0 || years > 80 || Math.floor(years) !== years) {
+      showErr('Enter your years of experience as a whole number.', 'अनुभव के वर्ष पूर्ण संख्या में डालें।');
+      return;
+    }
+    var dollars = parseFloat(String($('#regRate').value).replace(/[^0-9.]/g, ''));
+    if (!isFinite(dollars) || dollars < 0.3 || dollars > 5) {
+      showErr('Enter a per-minute rate between $0.30 and $5.00, for example 1.50', 'प्रति मिनट दर $0.30 से $5.00 के बीच डालें, जैसे 1.50');
+      return;
+    }
+    sending = true;
+    submit.disabled = true;
+    submit.textContent = t('Sending…', 'भेजा जा रहा है…');
+    // Plain browser: no app shell header is sent.
+    fetch('/api/connect/apply', {
+      method: 'POST',
+      cache: 'no-store',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        email: email, password: pass, name: name,
+        languages: list($('#regLang').value),
+        specialties: list($('#regSpec').value),
+        years: years, bio: $('#regBio').value.trim(), photo: photoData,
+        rate_cents: Math.round(dollars * 100)
+      })
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (data) {
+        if (r.ok) {
+          form.reset();
+          $('#formView').hidden = true;
+          $('#doneView').hidden = false;
+          window.scrollTo(0, 0);
+          return;
+        }
+        var d = data && data.detail;
+        var code = typeof d === 'string' ? d : (d && typeof d === 'object' && typeof d.error === 'string' ? d.error : '');
+        var row = ERRORS[code];
+        if (row) showErr(row[0], row[1]);
+        else showErr('Something went wrong. Please try again.', 'कुछ गड़बड़ हुई। फिर कोशिश करें।');
+      });
+    }).catch(function () {
+      showErr('Could not reach the server. Please check your connection and try again.', 'सर्वर से संपर्क नहीं हो सका। कृपया अपना कनेक्शन जाँचें और फिर कोशिश करें।');
+    }).then(function () {
+      sending = false;
+      submit.disabled = !agree.checked;
+      submit.textContent = t('Create account', 'खाता बनाएँ');
+    });
+  };
+
+  applyLang();
+})();
+<\/script>
+</body></html>

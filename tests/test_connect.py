@@ -2273,3 +2273,48 @@ if (t.ratable({...done, status: 'active'})) process.exit(11);
     root = os.path.join(os.path.dirname(__file__), "..")
     ran = subprocess.run(["node", "-e", script, os.path.join(root, "web", "connect.js")], capture_output=True, text=True)
     assert ran.returncode == 0, (ran.returncode, ran.stderr or ran.stdout)
+
+
+# ------------------------------------------------ standalone web sign-up ----
+JOIN_APPLICATION = {
+    "email": "join@example.com", "password": "correct-horse", "name": "Join Devi",
+    "specialties": ["career"], "languages": ["Hindi"], "years": 6, "bio": "Timing.", "rate_cents": 150,
+}
+
+
+def test_join_page_is_served_as_a_standalone_page(client):
+    for path in ("/join", "/join.html"):
+        res = client.get(path)
+        assert res.status_code == 200, path
+        assert "text/html" in res.headers["content-type"]
+        assert 'id="joinForm"' in res.text and "/api/connect/apply" in res.text
+        assert "X-Drishti-Shell" not in res.text and "connect.js" not in res.text
+        assert "under review" in res.text
+    # The app shell does not link to it.
+    root = os.path.join(os.path.dirname(__file__), "..", "web")
+    for name in ("index.html", "connect.js"):
+        assert "/join" not in open(os.path.join(root, name), encoding="utf-8").read()
+
+
+def test_web_sign_up_works_when_platforms_is_android_only(client, monkeypatch):
+    monkeypatch.setenv("ASTROLOGER_CONNECT_PLATFORMS", "android")
+    # Customers browsing the website still do not see live astrologers.
+    assert client.get("/api/status").json()["astrologer_connect"] is False
+    blocked = client.get("/api/connect/astrologers", params={"device": "d"})
+    assert blocked.status_code == 404 and blocked.json()["detail"] == "connect_disabled"
+    assert client.post("/api/connect/astro/login", json={"email": "join@example.com", "password": "correct-horse"}).status_code == 404
+    # The standalone web page can apply.
+    created = client.post("/api/connect/apply", json=JOIN_APPLICATION)
+    assert created.status_code == 200, created.text
+    assert created.json()["status"] == "pending"
+    # The Android app still cannot register.
+    refused = client.post("/api/connect/apply", headers=ANDROID, json={**JOIN_APPLICATION, "email": "droid-join@example.com"})
+    assert refused.status_code == 403 and refused.json()["detail"] == "signup_not_in_app"
+    # iOS stays limited by the platform list.
+    assert client.post("/api/connect/apply", headers=IOS, json={**JOIN_APPLICATION, "email": "ios-join@example.com"}).status_code == 404
+
+
+def test_web_sign_up_still_needs_the_feature_on(client, monkeypatch):
+    monkeypatch.setenv("ASTROLOGER_CONNECT_PLATFORMS", "android")
+    monkeypatch.delenv("ASTROLOGER_CONNECT_ENABLED", raising=False)
+    assert client.post("/api/connect/apply", json=JOIN_APPLICATION).status_code == 404

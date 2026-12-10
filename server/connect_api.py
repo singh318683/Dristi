@@ -86,6 +86,11 @@ def _platform_gate(request: Request) -> None:
         return
     if any(path.startswith(prefix) for prefix in _PLATFORM_EXEMPT):
         return
+    # Astrologer sign-up from the standalone web page (/join). A plain browser may
+    # apply even when "web" is not listed; the Android app is still refused by
+    # _refuse_android_signup, and customer-facing endpoints stay limited.
+    if path.rstrip("/") == "/api/connect/apply" and app_shell(request) == "":
+        return
     if feature_on() and not platform_allowed(request):
         raise HTTPException(404, "connect_disabled")
 

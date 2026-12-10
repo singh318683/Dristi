@@ -1116,4 +1116,10 @@ def support():
     return FileResponse(os.path.join(WEB, "support.html"))
 
 
+# Standalone astrologer sign-up page for the web. Not linked from the apps.
+@app.get("/join")
+def join():
+    return FileResponse(os.path.join(WEB, "join.html"), headers={"Cache-Control": "no-cache"})
+
+
 app.mount("/", StaticFiles(directory=WEB), name="web")
