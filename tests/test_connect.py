@@ -2470,3 +2470,43 @@ def test_join_page_markup_has_sign_in_and_plan_and_a_closed_script(client):
                    "/api/connect/astro/plan?return_to=join", "/api/connect/astro/portal?return_to=join",
                    "/api/connect/astro/online", "/api/connect/astro/password", "We'll email you once you're approved"):
         assert needle in page, needle
+
+
+# ---------------------------------------------------- admin page on the web ----
+ADMIN_TOKEN_HEADER = {"Authorization": "Bearer admin-test-token"}
+
+
+def test_admin_endpoints_work_from_a_browser_when_platforms_is_android(client, monkeypatch):
+    monkeypatch.setenv("ASTROLOGER_CONNECT_PLATFORMS", "android")
+    assert client.get("/api/status").json()["astrologer_connect"] is False
+    for path in ("/api/connect/admin/astrologers", "/api/connect/admin/reports", "/api/connect/admin/ratings"):
+        assert client.get(path, headers=ADMIN_TOKEN_HEADER).status_code == 200, path
+        assert client.get(path).status_code == 401, path
+    created = client.post("/api/connect/apply", json={
+        "email": "admin-web@example.com", "password": "correct-horse", "name": "Admin Web", "rate_cents": 100,
+    })
+    astro_id = created.json()["id"]
+    decided = client.post("/api/connect/admin/astrologers/" + astro_id, headers=ADMIN_TOKEN_HEADER, json={"action": "approve"})
+    assert decided.status_code == 200 and decided.json()["status"] == "approved"
+    # Customer endpoints stay gated for the browser.
+    assert client.get("/api/connect/astrologers", params={"device": "d"}).status_code == 404
+
+
+def test_admin_page_does_not_depend_on_the_platform_flag_in_the_browser():
+    root = os.path.join(os.path.dirname(__file__), "..", "web")
+    connect = open(os.path.join(root, "connect.js"), encoding="utf-8").read()
+    admin = connect.split("async function renderAdmin()", 1)[1].split("function rememberAstro", 1)[0]
+    assert "if (!on())" not in admin
+    # The first render of the page runs before connect.js loads, so connect.js renders the admin view itself.
+    tail = connect.rsplit("window.addEventListener('hashchange'", 1)[1]
+    assert "if (location.hash === '#admin' && typeof render === 'function') render();" in tail
+    assert "id=\"adminLogin\"" in admin
+    for path in ("/api/connect/admin/astrologers", "/api/connect/admin/reports", "/api/connect/admin/ratings"):
+        assert path in admin, path
+
+
+def test_clean_admin_url_redirects_to_the_admin_view(client):
+    res = client.get("/admin", follow_redirects=False)
+    assert res.status_code in (302, 307) and res.headers["location"] == "/#admin"
+    res = client.get("/admin")
+    assert res.status_code == 200 and "<html" in res.text.lower()

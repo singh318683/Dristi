@@ -15,7 +15,7 @@ from functools import lru_cache
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -1120,6 +1120,12 @@ def support():
 @app.get("/join")
 def join():
     return FileResponse(os.path.join(WEB, "join.html"), headers={"Cache-Control": "no-cache"})
+
+
+# Clean link to the admin view. The page itself reads the #admin hash.
+@app.get("/admin")
+def admin_page():
+    return RedirectResponse(url="/#admin", status_code=307, headers={"Cache-Control": "no-store"})
 
 
 app.mount("/", StaticFiles(directory=WEB), name="web")
