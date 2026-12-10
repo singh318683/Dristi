@@ -1883,6 +1883,9 @@
       {act: 'approve', label: ['Reinstate', 'बहाल'], quiet: false},
       {act: 'remove', label: ['Remove', 'हटाएँ'], quiet: true},
     ];
+    if (status === 'removed') return [
+      {act: 'approve', label: ['Reinstate', 'बहाल'], quiet: false},
+    ];
     return [];
   }
   function adminStatusLabel(status) {
@@ -1893,7 +1896,7 @@
     return [String(status || ''), String(status || '')];
   }
   function adminDone(action, from) {
-    if (action === 'approve' && from === 'suspended') return ['Reinstated', 'बहाल किया गया'];
+    if (action === 'approve' && (from === 'suspended' || from === 'removed')) return ['Reinstated', 'बहाल किया गया'];
     if (action === 'approve') return ['Approved', 'स्वीकृत'];
     if (action === 'suspend') return ['Suspended', 'रोक दिया गया'];
     if (action === 'remove' && from === 'pending') return ['Rejected', 'अस्वीकार किया गया'];
