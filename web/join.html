@@ -1,0 +1,575 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Drishti · Astrologer sign-up</title>
+<style>
+:root{
+  --bg:#FAF7F2; --surface:#FFFFFF; --sunk:#F3EEE6; --line:#E8E1D6; --line-strong:#D9CFC0;
+  --ink:#1F1B16; --muted:#5F584F; --faint:#8A8178;
+  --primary:#B35A00; --on-primary:#FFFFFF; --primary-tint:#FDF1DE; --on-tint:#8F4700; --primary-line:#F1D3A8;
+  --accent:#4B4789; --good:#2E7D4F; --good-tint:#E6F3EB; --bad:#B3261E; --bad-tint:#FBE9E7;
+  --body:Arial,"Helvetica Neue",Helvetica,"Noto Sans Devanagari","Kohinoor Devanagari","Mangal",sans-serif;
+  --shadow:0 1px 2px rgba(31,27,22,.05),0 4px 16px -8px rgba(31,27,22,.14);
+}
+*{box-sizing:border-box}
+body{margin:0;font-family:var(--body);background:var(--bg);color:var(--ink);line-height:1.55}
+.wrap{max-width:560px;margin:0 auto;padding:24px 18px 48px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px}
+.brand{font-size:22px;font-weight:700;color:var(--accent)}
+.brand span{color:#F08A1C}
+.lang{display:inline-flex;border:1.5px solid var(--line-strong);border-radius:999px;overflow:hidden;background:var(--surface)}
+.lang button{border:0;background:transparent;padding:6px 14px;font:inherit;font-size:14px;color:var(--muted);cursor:pointer}
+.lang button[aria-pressed="true"]{background:var(--primary-tint);color:var(--on-tint);font-weight:700}
+h1{font-size:26px;line-height:1.25;margin:0 0 6px;color:var(--ink)}
+.lead{margin:0 0 18px;color:var(--muted)}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:18px 16px;box-shadow:var(--shadow)}
+.field{margin-bottom:14px}
+label.lbl{display:block;font-weight:700;font-size:14px;margin-bottom:6px}
+.hint{font-size:13px;color:var(--muted);margin:4px 0 0}
+.input{width:100%;min-height:50px;border:1.5px solid var(--line-strong);border-radius:12px;padding:10px 14px;background:var(--surface);font:inherit;font-size:16px;color:var(--ink)}
+textarea.input{resize:vertical;min-height:96px}
+.input:focus{outline:2px solid var(--primary-line);border-color:var(--primary)}
+.rate{display:flex;align-items:center;gap:8px}
+.rate .cur{font-size:18px;font-weight:700;color:var(--muted)}
+.agree{display:flex;gap:10px;align-items:flex-start;font-size:15px;margin:6px 0 16px}
+.agree input{width:20px;height:20px;margin-top:2px;accent-color:var(--primary);flex:0 0 auto}
+a{color:var(--primary)}
+.btn{display:inline-flex;align-items:center;justify-content:center;width:100%;min-height:50px;border:0;border-radius:14px;padding:0 20px;font:inherit;font-weight:700;font-size:16px;background:var(--primary);color:var(--on-primary);cursor:pointer}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.err{display:none;background:var(--bad-tint);color:var(--bad);border-radius:12px;padding:10px 14px;margin:0 0 14px;font-size:15px}
+.err.show{display:block}
+.steps{margin:18px 0 0;padding:0;list-style:none;counter-reset:s}
+.steps li{counter-increment:s;display:flex;gap:12px;margin:0 0 12px;color:var(--muted);font-size:15px}
+.steps li::before{content:counter(s);flex:0 0 26px;height:26px;border-radius:50%;background:var(--primary-tint);color:var(--on-tint);font-weight:700;display:flex;align-items:center;justify-content:center;font-size:14px}
+.done{text-align:center}
+.done .tick{width:64px;height:64px;border-radius:50%;background:var(--good-tint);color:var(--good);display:flex;align-items:center;justify-content:center;font-size:34px;margin:4px auto 14px}
+.done h2{margin:0 0 10px;font-size:22px}
+.done p{margin:0 0 10px}
+.preview{display:none;width:72px;height:72px;border-radius:50%;object-fit:cover;border:1px solid var(--line);margin-top:8px}
+.preview.show{display:block}
+.foot{margin-top:22px;font-size:13px;color:var(--faint);text-align:center}
+[hidden]{display:none !important}
+.alt{text-align:center;margin:18px 0 0}
+.link{background:none;border:0;padding:6px;font:inherit;font-size:15px;color:var(--primary);text-decoration:underline;cursor:pointer}
+.chip{display:inline-block;border-radius:999px;padding:3px 12px;font-size:13px;font-weight:700;background:var(--sunk);color:var(--muted)}
+.chip.approved{background:var(--good-tint);color:var(--good)}
+.chip.pending{background:var(--primary-tint);color:var(--on-tint)}
+.chip.suspended,.chip.removed{background:var(--bad-tint);color:var(--bad)}
+.acct-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
+.acct-head b{font-size:20px}
+.stack{display:flex;flex-direction:column;gap:10px;margin-top:12px}
+.btn.quiet{background:var(--surface);color:var(--primary);border:1.5px solid var(--primary-line)}
+.card + .card{margin-top:14px}
+.card h3{margin:0 0 6px;font-size:18px}
+.card p{margin:0 0 8px}
+.stack + .hint{margin-top:12px}
+.note{background:var(--primary-tint);color:var(--on-tint);border-radius:12px;padding:10px 14px;margin:0 0 14px;font-size:15px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div class="brand"><span>दृष्टि</span> Drishti</div>
+    <div class="lang" role="group" aria-label="Language">
+      <button type="button" data-lang="en" aria-pressed="true">English</button>
+      <button type="button" data-lang="hi" aria-pressed="false">हिन्दी</button>
+    </div>
+  </div>
+
+  <p class="err" id="joinErr" role="alert"></p>
+  <p class="note" id="joinNote" hidden></p>
+
+  <div id="formView">
+    <h1 data-en="Register as a live astrologer" data-hi="लाइव ज्योतिषी के रूप में पंजीकरण करें">Register as a live astrologer</h1>
+    <p class="lead" data-en="Apply to take live chat and call sessions with Drishti users. We review every application." data-hi="दृष्टि उपयोगकर्ताओं के साथ लाइव चैट और कॉल सत्र लेने के लिए आवेदन करें। हम हर आवेदन की समीक्षा करते हैं।">Apply to take live chat and call sessions with Drishti users. We review every application.</p>
+
+    <form class="card" id="joinForm" novalidate>
+      <div class="field">
+        <label class="lbl" for="regName" data-en="Name" data-hi="नाम">Name</label>
+        <input class="input" id="regName" autocomplete="name" maxlength="80">
+      </div>
+      <div class="field">
+        <label class="lbl" for="regEmail" data-en="Email" data-hi="ईमेल">Email</label>
+        <input class="input" id="regEmail" type="email" autocomplete="username" inputmode="email">
+      </div>
+      <div class="field">
+        <label class="lbl" for="regPass" data-en="Password" data-hi="पासवर्ड">Password</label>
+        <input class="input" id="regPass" type="password" autocomplete="new-password" minlength="8">
+        <p class="hint" data-en="At least 8 characters. You'll use this to sign in to the Drishti app." data-hi="कम से कम 8 अक्षर। इसी से आप दृष्टि ऐप में साइन इन करेंगे।">At least 8 characters. You'll use this to sign in to the Drishti app.</p>
+      </div>
+      <div class="field">
+        <label class="lbl" for="regLang" data-en="Languages" data-hi="भाषाएँ">Languages</label>
+        <input class="input" id="regLang" data-ph-en="e.g. Hindi, English" data-ph-hi="जैसे हिन्दी, अंग्रेज़ी" placeholder="e.g. Hindi, English">
+        <p class="hint" data-en="Separate with commas." data-hi="अल्पविराम से अलग करें।">Separate with commas.</p>
+      </div>
+      <div class="field">
+        <label class="lbl" for="regSpec" data-en="Specialities" data-hi="विशेषज्ञता">Specialities</label>
+        <input class="input" id="regSpec" data-ph-en="e.g. Career, Marriage, Vastu" data-ph-hi="जैसे करियर, विवाह, वास्तु" placeholder="e.g. Career, Marriage, Vastu">
+      </div>
+      <div class="field">
+        <label class="lbl" for="regYears" data-en="Years of experience" data-hi="अनुभव (वर्ष)">Years of experience</label>
+        <input class="input" id="regYears" inputmode="numeric">
+      </div>
+      <div class="field">
+        <label class="lbl" for="regBio" data-en="A short bio" data-hi="छोटा परिचय">A short bio</label>
+        <textarea class="input" id="regBio" rows="3" maxlength="500"></textarea>
+      </div>
+      <div class="field">
+        <label class="lbl" for="regRate" data-en="Your rate per minute (US dollars)" data-hi="आपका प्रति मिनट शुल्क (US डॉलर)">Your rate per minute (US dollars)</label>
+        <div class="rate"><span class="cur">$</span><input class="input" id="regRate" inputmode="decimal" data-ph-en="e.g. 1.50" data-ph-hi="जैसे 1.50" placeholder="e.g. 1.50"></div>
+        <p class="hint" data-en="Same rate for chat and call. Between $0.30 and $5.00. You keep 95%." data-hi="चैट और कॉल का एक ही शुल्क। $0.30 से $5.00 के बीच। आप 95% रखते हैं।">Same rate for chat and call. Between $0.30 and $5.00. You keep 95%.</p>
+      </div>
+      <div class="field">
+        <label class="lbl" for="regPhoto" data-en="Photo (optional)" data-hi="फ़ोटो (वैकल्पिक)">Photo (optional)</label>
+        <input class="input" id="regPhoto" type="file" accept="image/*" style="padding-top:12px">
+        <img class="preview" id="photoPreview" alt="">
+      </div>
+      <label class="agree"><input type="checkbox" id="regAgree"> <span><span data-en="I agree to the" data-hi="मैं सहमत हूँ">I agree to the</span> <a href="/terms.html" target="_blank" rel="noopener" data-en="Terms of Service" data-hi="सेवा की शर्तें">Terms of Service</a> <span data-en="and" data-hi="और">and</span> <a href="/privacy.html" target="_blank" rel="noopener" data-en="Privacy Policy" data-hi="गोपनीयता नीति">Privacy Policy</a>.</span></label>
+      <button class="btn" type="submit" id="regSubmit" disabled data-en="Create account" data-hi="खाता बनाएँ">Create account</button>
+    </form>
+
+    <ol class="steps">
+      <li data-en="Send this form." data-hi="यह फ़ॉर्म भेजें।">Send this form.</li>
+      <li data-en="We review your application and email you once you're approved." data-hi="हम आपके आवेदन की समीक्षा करते हैं और स्वीकृति मिलने पर आपको ईमेल करते हैं।">We review your application and email you once you're approved.</li>
+      <li data-en="Sign in on this page to start your free trial or choose a plan." data-hi="इसी पेज पर साइन इन करके निःशुल्क परीक्षण शुरू करें या योजना चुनें।">Sign in on this page to start your free trial or choose a plan.</li>
+      <li data-en="Go online from the Drishti app: Astrologer &gt; Sign in." data-hi="दृष्टि ऐप से ऑनलाइन हों: ज्योतिषी &gt; साइन इन।">Go online from the Drishti app: Astrologer &gt; Sign in.</li>
+    </ol>
+    <p class="alt"><button type="button" class="link" data-to="signin" data-en="Already applied? Sign in" data-hi="आवेदन कर चुके हैं? साइन इन करें">Already applied? Sign in</button></p>
+  </div>
+
+  <div id="doneView" class="card done" hidden>
+    <div class="tick" aria-hidden="true">✓</div>
+    <h2 data-en="Thanks, your application is under review." data-hi="धन्यवाद, आपका आवेदन समीक्षा में है।">Thanks, your application is under review.</h2>
+    <p data-en="We'll email you once you're approved. Then sign in on this page to start your free trial or choose a plan, and go online from the Drishti app (Astrologer &gt; Sign in)." data-hi="स्वीकृति मिलने पर हम आपको ईमेल करेंगे। फिर इसी पेज पर साइन इन करके निःशुल्क परीक्षण शुरू करें या योजना चुनें, और दृष्टि ऐप से ऑनलाइन हों (ज्योतिषी &gt; साइन इन)।">We'll email you once you're approved. Then sign in on this page to start your free trial or choose a plan, and go online from the Drishti app (Astrologer &gt; Sign in).</p>
+    <p class="alt"><button type="button" class="link" data-to="signin" data-en="Sign in" data-hi="साइन इन करें">Sign in</button></p>
+  </div>
+
+  <div id="signinView" hidden>
+    <h1 data-en="Sign in" data-hi="साइन इन">Sign in</h1>
+    <p class="lead" data-en="Already applied? Sign in to see your status, start your free trial or choose a plan." data-hi="आवेदन कर चुके हैं? अपनी स्थिति देखने, निःशुल्क परीक्षण शुरू करने या योजना चुनने के लिए साइन इन करें।">Already applied? Sign in to see your status, start your free trial or choose a plan.</p>
+    <form class="card" id="signinForm" novalidate>
+      <div class="field">
+        <label class="lbl" for="siEmail" data-en="Email" data-hi="ईमेल">Email</label>
+        <input class="input" id="siEmail" type="email" autocomplete="username" inputmode="email">
+      </div>
+      <div class="field">
+        <label class="lbl" for="siPass" data-en="Password" data-hi="पासवर्ड">Password</label>
+        <input class="input" id="siPass" type="password" autocomplete="current-password">
+      </div>
+      <button class="btn" type="submit" id="siSubmit" data-en="Sign in" data-hi="साइन इन">Sign in</button>
+      <p class="hint" style="margin-top:12px"><span data-en="Forgot your password? Email" data-hi="पासवर्ड भूल गए? ईमेल करें">Forgot your password? Email</span> <a href="mailto:ikshanasolution123@gmail.com">ikshanasolution123@gmail.com</a></p>
+    </form>
+    <p class="alt"><button type="button" class="link" data-to="apply" data-en="New here? Apply to be an astrologer" data-hi="नए हैं? ज्योतिषी बनने के लिए आवेदन करें">New here? Apply to be an astrologer</button></p>
+  </div>
+
+  <div id="passView" hidden>
+    <h1 data-en="Set a new password" data-hi="नया पासवर्ड रखें">Set a new password</h1>
+    <form class="card" id="passForm" novalidate>
+      <p data-en="Choose at least 8 characters before you continue." data-hi="आगे बढ़ने से पहले कम से कम 8 अक्षर चुनें।">Choose at least 8 characters before you continue.</p>
+      <div class="field">
+        <label class="lbl" for="newPass" data-en="New password" data-hi="नया पासवर्ड">New password</label>
+        <input class="input" id="newPass" type="password" autocomplete="new-password">
+      </div>
+      <button class="btn" type="submit" data-en="Save password" data-hi="पासवर्ड सहेजें">Save password</button>
+    </form>
+  </div>
+
+  <div id="accountView" hidden></div>
+
+  <p class="foot">Ikshana Solutions LLC · <a href="/support.html" data-en="Support" data-hi="सहायता">Support</a></p>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var lang = 'en';
+  var rerender = function () {};
+  try {
+    var saved = localStorage.getItem('dr-join-lang');
+    if (saved === 'hi' || saved === 'en') lang = saved;
+    else if ((navigator.language || '').toLowerCase().indexOf('hi') === 0) lang = 'hi';
+  } catch (e) {}
+
+  function t(en, hi) { return lang === 'hi' ? hi : en; }
+  function applyLang() {
+    document.documentElement.lang = lang;
+    document.querySelectorAll('[data-en]').forEach(function (el) {
+      el.textContent = lang === 'hi' ? (el.getAttribute('data-hi') || el.getAttribute('data-en')) : el.getAttribute('data-en');
+    });
+    document.querySelectorAll('[data-ph-en]').forEach(function (el) {
+      el.placeholder = lang === 'hi' ? el.getAttribute('data-ph-hi') : el.getAttribute('data-ph-en');
+    });
+    document.querySelectorAll('.lang button').forEach(function (b) {
+      b.setAttribute('aria-pressed', b.getAttribute('data-lang') === lang ? 'true' : 'false');
+    });
+    document.title = t('Drishti · Astrologer sign-up', 'दृष्टि · ज्योतिषी पंजीकरण');
+  }
+  document.querySelectorAll('.lang button').forEach(function (b) {
+    b.onclick = function () {
+      lang = b.getAttribute('data-lang');
+      try { localStorage.setItem('dr-join-lang', lang); } catch (e) {}
+      applyLang();
+      rerender();
+      if (lastErr) showErr(lastErr[0], lastErr[1]);
+    };
+  });
+
+  var $ = function (s) { return document.querySelector(s); };
+  var esc = function (v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]; }); };
+  var form = $('#joinForm');
+  var agree = $('#regAgree');
+  var submit = $('#regSubmit');
+  var errBox = $('#joinErr');
+  var lastErr = null;
+  var photoData = '';
+  var sending = false;
+
+  function showErr(en, hi) {
+    lastErr = [en, hi];
+    errBox.textContent = t(en, hi);
+    errBox.classList.add('show');
+    errBox.scrollIntoView({block: 'center', behavior: 'smooth'});
+  }
+  function clearErr() { lastErr = null; errBox.classList.remove('show'); errBox.textContent = ''; }
+
+  agree.onchange = function () { submit.disabled = !agree.checked || sending; };
+
+  // Shrink the photo in the browser so the upload stays small.
+  function shrink(file) {
+    return new Promise(function (resolve) {
+      if (!file) return resolve('');
+      var reader = new FileReader();
+      reader.onerror = function () { resolve(''); };
+      reader.onload = function () {
+        var src = String(reader.result || '');
+        var img = new Image();
+        img.onerror = function () { resolve(src.length <= 200000 ? src : ''); };
+        img.onload = function () {
+          try {
+            var max = 480;
+            var scale = Math.min(1, max / Math.max(img.width, img.height));
+            var canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round(img.width * scale));
+            canvas.height = Math.max(1, Math.round(img.height * scale));
+            canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+            var out = canvas.toDataURL('image/jpeg', 0.82);
+            if (out.length > 200000) out = canvas.toDataURL('image/jpeg', 0.6);
+            resolve(out.length <= 200000 ? out : '');
+          } catch (e) { resolve(src.length <= 200000 ? src : ''); }
+        };
+        img.src = src;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+  $('#regPhoto').onchange = function () {
+    var file = this.files && this.files[0];
+    shrink(file).then(function (data) {
+      photoData = data;
+      var prev = $('#photoPreview');
+      if (data) { prev.src = data; prev.classList.add('show'); }
+      else { prev.removeAttribute('src'); prev.classList.remove('show'); }
+      if (file && !data) showErr('That photo is too large. Please choose a smaller image.', 'यह फ़ोटो बहुत बड़ी है। कृपया छोटी फ़ोटो चुनें।');
+    });
+  };
+
+  function list(value) { return String(value || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean); }
+
+  var ERRORS = {
+    email_taken: ['An account with this email already exists.', 'इस ईमेल से एक खाता पहले से मौजूद है।'],
+    bad_application: ['Please check your name, email and password. The password needs at least 8 characters.', 'कृपया अपना नाम, ईमेल और पासवर्ड जाँचें। पासवर्ड कम से कम 8 अक्षर का होना चाहिए।'],
+    bad_rate: ['Enter a per-minute rate between $0.30 and $5.00.', 'प्रति मिनट दर $0.30 से $5.00 के बीच डालें।'],
+    invalid_rate: ['Enter a per-minute rate between $0.30 and $5.00.', 'प्रति मिनट दर $0.30 से $5.00 के बीच डालें।'],
+    signup_not_in_app: ['Please open this page in a web browser to sign up.', 'पंजीकरण के लिए कृपया यह पेज वेब ब्राउज़र में खोलें।'],
+    connect_disabled: ['Astrologer sign-up is not open right now. Please try again later.', 'ज्योतिषी पंजीकरण अभी खुला नहीं है। कृपया बाद में फिर कोशिश करें।'],
+    connect_unavailable: ['Astrologer sign-up is not available right now. Please try again later.', 'ज्योतिषी पंजीकरण अभी उपलब्ध नहीं है। कृपया बाद में फिर कोशिश करें।']
+  };
+
+  form.onsubmit = function (e) {
+    e.preventDefault();
+    if (sending) return;
+    clearErr();
+    if (!agree.checked) {
+      showErr('Agree to the Terms of Service and Privacy Policy to continue.', 'जारी रखने के लिए सेवा की शर्तें और गोपनीयता नीति मानें।');
+      return;
+    }
+    var name = $('#regName').value.trim();
+    var email = $('#regEmail').value.trim();
+    var pass = $('#regPass').value;
+    if (name.length < 2) { showErr('Please enter your name.', 'कृपया अपना नाम डालें।'); return; }
+    if (email.indexOf('@') < 1 || email.indexOf('.') < 0) { showErr('Please enter a valid email.', 'कृपया सही ईमेल डालें।'); return; }
+    if (pass.length < 8) { showErr('The password needs at least 8 characters.', 'पासवर्ड कम से कम 8 अक्षर का होना चाहिए।'); return; }
+    var yearsRaw = $('#regYears').value.trim();
+    var years = yearsRaw === '' ? 0 : Number(yearsRaw);
+    if (!isFinite(years) || years < 0 || years > 80 || Math.floor(years) !== years) {
+      showErr('Enter your years of experience as a whole number.', 'अनुभव के वर्ष पूर्ण संख्या में डालें।');
+      return;
+    }
+    var dollars = parseFloat(String($('#regRate').value).replace(/[^0-9.]/g, ''));
+    if (!isFinite(dollars) || dollars < 0.3 || dollars > 5) {
+      showErr('Enter a per-minute rate between $0.30 and $5.00, for example 1.50', 'प्रति मिनट दर $0.30 से $5.00 के बीच डालें, जैसे 1.50');
+      return;
+    }
+    sending = true;
+    submit.disabled = true;
+    submit.textContent = t('Sending…', 'भेजा जा रहा है…');
+    // Plain browser: no app shell header is sent.
+    fetch('/api/connect/apply', {
+      method: 'POST',
+      cache: 'no-store',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        email: email, password: pass, name: name,
+        languages: list($('#regLang').value),
+        specialties: list($('#regSpec').value),
+        years: years, bio: $('#regBio').value.trim(), photo: photoData,
+        rate_cents: Math.round(dollars * 100)
+      })
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (data) {
+        if (r.ok) {
+          form.reset();
+          show('done');
+          return;
+        }
+        var d = data && data.detail;
+        var code = typeof d === 'string' ? d : (d && typeof d === 'object' && typeof d.error === 'string' ? d.error : '');
+        var row = ERRORS[code];
+        if (row) showErr(row[0], row[1]);
+        else showErr('Something went wrong. Please try again.', 'कुछ गड़बड़ हुई। फिर कोशिश करें।');
+      });
+    }).catch(function () {
+      showErr('Could not reach the server. Please check your connection and try again.', 'सर्वर से संपर्क नहीं हो सका। कृपया अपना कनेक्शन जाँचें और फिर कोशिश करें।');
+    }).then(function () {
+      sending = false;
+      submit.disabled = !agree.checked;
+      submit.textContent = t('Create account', 'खाता बनाएँ');
+    });
+  };
+
+
+  // ---------------------------------------------------------------- views ----
+  var VIEWS = {apply: 'formView', done: 'doneView', signin: 'signinView', pass: 'passView', account: 'accountView'};
+  function show(name) {
+    Object.keys(VIEWS).forEach(function (k) { $('#' + VIEWS[k]).hidden = k !== name; });
+    window.scrollTo(0, 0);
+  }
+  function note(en, hi) {
+    var box = $('#joinNote');
+    if (!en) { box.hidden = true; box.textContent = ''; box.dataset.en = ''; return; }
+    box.dataset.en = en; box.dataset.hi = hi;
+    box.textContent = t(en, hi);
+    box.hidden = false;
+  }
+  document.querySelectorAll('[data-to]').forEach(function (b) {
+    b.onclick = function () { clearErr(); note(''); show(b.getAttribute('data-to')); };
+  });
+
+  // ------------------------------------------------------------------ api ----
+  var TOKEN_KEY = 'dr-join-token';
+  function getToken() { try { return sessionStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; } }
+  function setToken(v) { try { if (v) sessionStorage.setItem(TOKEN_KEY, v); else sessionStorage.removeItem(TOKEN_KEY); } catch (e) {} }
+  // A plain browser: no app shell header is sent, so the server treats this as the website.
+  function call(path, body, auth) {
+    var headers = {'Content-Type': 'application/json'};
+    if (auth) headers.Authorization = 'Bearer ' + auth;
+    return fetch(path, {method: body ? 'POST' : 'GET', cache: 'no-store', headers: headers, body: body ? JSON.stringify(body) : undefined})
+      .then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (data) {
+          if (r.ok) return data;
+          var d = data && data.detail;
+          var err = new Error('http_' + r.status);
+          err.status = r.status;
+          err.code = typeof d === 'string' ? d : (d && typeof d === 'object' && typeof d.error === 'string' ? d.error : '');
+          throw err;
+        });
+      });
+  }
+  var MORE_ERRORS = {
+    unauthorized: ['That email or password was not accepted.', 'यह ईमेल या पासवर्ड स्वीकार नहीं हुआ।'],
+    plan_required: ['Start your free trial or choose a plan first.', 'पहले निःशुल्क परीक्षण शुरू करें या योजना चुनें।'],
+    not_approved: ['You can go online once your application is approved.', 'आवेदन स्वीकृत होने के बाद आप ऑनलाइन हो सकते हैं।'],
+    trial_used: ['The free trial has already been used.', 'निःशुल्क परीक्षण पहले ही इस्तेमाल हो चुका है।'],
+    trial_unavailable: ['The free trial is not available.', 'निःशुल्क परीक्षण उपलब्ध नहीं है।'],
+    stripe_not_configured: ['Payments are not set up yet. Please try again later.', 'भुगतान अभी सेट नहीं हैं। कृपया बाद में फिर कोशिश करें।'],
+    stripe_rejected: ['The payment page could not be opened. Please try again.', 'भुगतान पेज नहीं खुल सका। कृपया फिर कोशिश करें।'],
+    no_billing_account: ['Choose a monthly or yearly plan first.', 'पहले मासिक या वार्षिक योजना चुनें।'],
+    bad_password: ['Use at least 8 characters.', 'कम से कम 8 अक्षर लिखें।']
+  };
+  function fail(err) {
+    var row = MORE_ERRORS[err && err.code] || ERRORS[err && err.code];
+    if (row) showErr(row[0], row[1]);
+    else showErr('Something went wrong. Please try again.', 'कुछ गड़बड़ हुई। फिर कोशिश करें।');
+  }
+
+  // -------------------------------------------------------------- sign in ----
+  var cached = null;
+  function signOut() { setToken(''); cached = null; clearErr(); note(''); show('signin'); }
+  $('#signinForm').onsubmit = function (e) {
+    e.preventDefault();
+    clearErr();
+    var email = $('#siEmail').value.trim();
+    var pass = $('#siPass').value;
+    if (!email || !pass) { showErr('Enter your email and password.', 'अपना ईमेल और पासवर्ड डालें।'); return; }
+    var btn = $('#siSubmit');
+    btn.disabled = true;
+    call('/api/connect/astro/login', {email: email, password: pass}).then(function (got) {
+      setToken(got.token);
+      $('#siPass').value = '';
+      if (got.must_change) { show('pass'); return; }
+      return loadAccount();
+    }).catch(function (err) {
+      if (err.status === 401) showErr(MORE_ERRORS.unauthorized[0], MORE_ERRORS.unauthorized[1]);
+      else fail(err);
+    }).then(function () { btn.disabled = false; });
+  };
+  $('#passForm').onsubmit = function (e) {
+    e.preventDefault();
+    clearErr();
+    var pass = $('#newPass').value;
+    if (pass.length < 8) { showErr('Use at least 8 characters.', 'कम से कम 8 अक्षर लिखें।'); return; }
+    call('/api/connect/astro/password', {password: pass}, getToken()).then(function () {
+      $('#newPass').value = '';
+      return loadAccount();
+    }).catch(function (err) { if (err.status === 401) signOut(); else fail(err); });
+  };
+
+  // -------------------------------------------------------------- account ----
+  function loadAccount() {
+    var token = getToken();
+    if (!token) { show('signin'); return Promise.resolve(); }
+    return call('/api/connect/astro/me', null, token).then(function (me) {
+      cached = me;
+      renderAccount();
+      show('account');
+      return me;
+    }).catch(function (err) {
+      if (err.code === 'must_change') { show('pass'); return null; }
+      if (err.status === 401) { signOut(); return null; }
+      fail(err);
+      return null;
+    });
+  }
+  function dateOnly(v) { return String(v || '').slice(0, 10); }
+  function statusText(me) {
+    switch (me.status) {
+      case 'approved': return t("You're approved.", 'आप स्वीकृत हैं।');
+      case 'pending': return t("Your application is under review. We'll email you once you're approved.", 'आपका आवेदन समीक्षा में है। स्वीकृत होने पर हम आपको ईमेल करेंगे।');
+      case 'suspended': return t('Your account is paused. Please contact support.', 'आपका खाता रोका गया है। कृपया सहायता से संपर्क करें।');
+      default: return t('This account is not active. Please contact support.', 'यह खाता सक्रिय नहीं है। कृपया सहायता से संपर्क करें।');
+    }
+  }
+  function statusLabel(s) {
+    var m = {approved: ['Approved', 'स्वीकृत'], pending: ['Pending', 'लंबित'], suspended: ['Suspended', 'रुका हुआ'], removed: ['Removed', 'हटाया गया']};
+    var row = m[s] || [String(s || ''), String(s || '')];
+    return t(row[0], row[1]);
+  }
+  function planCard(me) {
+    var plans = me.plans || {};
+    var days = plans.provider_trial_days || 90;
+    var month = plans.provider_monthly_label || '$9.99';
+    var year = plans.provider_yearly_label || '$99';
+    var ps = me.plan_status || 'none';
+    var when = dateOnly(me.renews_at);
+    var live = ps === 'trialing' || ps === 'active' || ps === 'past_due';
+    var line;
+    if (ps === 'trialing') line = t('Free trial until ' + when + '. Choose a plan to keep your listing after it ends.', when + ' तक निःशुल्क परीक्षण। समाप्त होने के बाद सूची बनाए रखने के लिए योजना चुनें।');
+    else if (ps === 'active') line = t('Your ' + (me.plan_interval === 'year' ? 'yearly' : 'monthly') + ' plan is active' + (when ? ', renews ' + when : '') + '.', 'आपकी ' + (me.plan_interval === 'year' ? 'वार्षिक' : 'मासिक') + ' योजना चालू है' + (when ? ', नवीनीकरण ' + when : '') + '।');
+    else if (ps === 'past_due') line = t('Your last payment did not go through. Update your payment method in billing.', 'आपका पिछला भुगतान नहीं हो पाया। बिलिंग में भुगतान तरीका अपडेट करें।');
+    else if (ps === 'canceled') line = t('Your plan ended. Choose a plan to list again.', 'आपकी योजना समाप्त हो गई। फिर से सूची में आने के लिए योजना चुनें।');
+    else line = t('You have no plan yet. Start the free ' + days + '-day trial (no card needed) or choose a plan.', 'अभी कोई योजना नहीं है। निःशुल्क ' + days + ' दिन का परीक्षण शुरू करें (कार्ड नहीं चाहिए) या योजना चुनें।');
+    var html = '<div class="card" id="planCard"><h3>' + t('Listing plan', 'सूची योजना') + '</h3><p>' + esc(line) + '</p><div class="stack">';
+    if ((ps === 'none' || ps === 'canceled') && !me.trial_used) html += '<button type="button" class="btn" id="btnTrial">' + t('Start free ' + days + '-day trial', 'निःशुल्क ' + days + ' दिन का परीक्षण शुरू करें') + '</button>';
+    if (ps !== 'active' && ps !== 'past_due') {
+      html += '<button type="button" class="btn quiet" id="btnMonth">' + t('Monthly', 'मासिक') + ' ' + esc(month) + '</button>';
+      html += '<button type="button" class="btn quiet" id="btnYear">' + t('Yearly', 'वार्षिक') + ' ' + esc(year) + '</button>';
+    }
+    if (me.has_billing_account) html += '<button type="button" class="btn quiet" id="btnManage">' + t('Manage plan and billing', 'योजना और बिलिंग प्रबंधित करें') + '</button>';
+    html += '</div>';
+    if (ps !== 'active' && ps !== 'past_due') {
+      html += '<p class="hint">' + t('A card is needed only for a paid plan.', 'कार्ड केवल सशुल्क योजना के लिए चाहिए।');
+      if (me.trial_used || ps === 'trialing') html += ' ' + t('Choosing a plan now starts billing right away.', 'अभी योजना चुनने पर बिलिंग तुरंत शुरू हो जाती है।');
+      else html += ' ' + t('A paid plan you pick first starts after the free trial.', 'आप पहले जो सशुल्क योजना चुनते हैं वह निःशुल्क परीक्षण के बाद शुरू होती है।');
+      html += '</p>';
+    }
+    return html + '</div>';
+  }
+  function onlineCard(me) {
+    var on = !!me.online;
+    return '<div class="card" id="onlineCard"><h3>' + t('Availability', 'उपलब्धता') + '</h3><p>' + (on ? t('You are online. Customers can see you.', 'आप ऑनलाइन हैं। ग्राहक आपको देख सकते हैं।') : t('You are offline.', 'आप ऑफ़लाइन हैं।')) + '</p>' +
+      '<div class="stack"><button type="button" class="btn' + (on ? ' quiet' : '') + '" id="btnOnline">' + (on ? t('Go offline', 'ऑफ़लाइन हों') : t('Go online', 'ऑनलाइन हों')) + '</button></div>' +
+      '<p class="hint">' + t('You can also go online from the Drishti app: Astrologer > Sign in. Keep the app open to receive chats and calls.', 'आप दृष्टि ऐप से भी ऑनलाइन हो सकते हैं: ज्योतिषी > साइन इन। चैट और कॉल पाने के लिए ऐप खुला रखें।') + '</p></div>';
+  }
+  function renderAccount() {
+    var me = cached;
+    if (!me) return;
+    var box = $('#accountView');
+    var html = '<div class="acct-head"><div><b>' + esc(me.name || '') + '</b><br><span class="chip ' + esc(me.status) + '">' + esc(statusLabel(me.status)) + '</span></div>' +
+      '<button type="button" class="link" id="btnOut">' + t('Sign out', 'साइन आउट') + '</button></div>' +
+      '<div class="card"><p>' + esc(statusText(me)) + '</p></div>';
+    if (me.status === 'approved' || me.status === 'pending') html += planCard(me);
+    if (me.status === 'approved') html += onlineCard(me);
+    box.innerHTML = html;
+    var token = getToken();
+    function bind(id, fn) { var el = $('#' + id); if (el) el.onclick = function () { clearErr(); fn(el); }; }
+    bind('btnOut', signOut);
+    bind('btnTrial', function (el) {
+      el.disabled = true;
+      call('/api/connect/astro/trial', {}, token).then(function () { return loadAccount(); }).catch(function (err) { el.disabled = false; fail(err); });
+    });
+    function checkout(interval) {
+      return function (el) {
+        el.disabled = true;
+        call('/api/connect/astro/plan?return_to=join', {interval: interval}, token).then(function (d) {
+          if (d.url) location.href = d.url; else { el.disabled = false; showErr('The payment page could not be opened. Please try again.', 'भुगतान पेज नहीं खुल सका। कृपया फिर कोशिश करें।'); }
+        }).catch(function (err) { el.disabled = false; fail(err); });
+      };
+    }
+    bind('btnMonth', checkout('month'));
+    bind('btnYear', checkout('year'));
+    bind('btnManage', function (el) {
+      el.disabled = true;
+      call('/api/connect/astro/portal?return_to=join', {}, token).then(function (d) {
+        if (d.url) location.href = d.url; else el.disabled = false;
+      }).catch(function (err) { el.disabled = false; fail(err); });
+    });
+    bind('btnOnline', function (el) {
+      el.disabled = true;
+      call('/api/connect/astro/online', {online: !me.online}, token).then(function () { return loadAccount(); }).catch(function (err) { el.disabled = false; fail(err); });
+    });
+  }
+  rerender = function () {
+    if (cached && !$('#accountView').hidden) renderAccount();
+    var box = $('#joinNote');
+    if (!box.hidden && box.dataset.en) box.textContent = t(box.dataset.en, box.dataset.hi);
+  };
+
+  // ---------------------------------------------------------------- start ----
+  function start() {
+    var params = new URLSearchParams(location.search);
+    if (!getToken()) {
+      if (params.get('signin') === '1' || params.get('checkout') === 'done') show('signin');
+      return;
+    }
+    loadAccount().then(function (me) {
+      if (!me || params.get('checkout') !== 'done') return;
+      history.replaceState(null, '', '/join');
+      note('Thanks. Your payment page is done. Your plan can take a minute to show up here.', 'धन्यवाद। आपका भुगतान पेज पूरा हुआ। योजना यहाँ दिखने में एक मिनट लग सकता है।');
+      var tries = 0;
+      var timer = setInterval(function () {
+        tries += 1;
+        if (tries > 10 || (cached && cached.has_billing_account && (cached.plan_status === 'trialing' || cached.plan_status === 'active'))) {
+          clearInterval(timer);
+          if (cached && (cached.plan_status === 'trialing' || cached.plan_status === 'active')) note('');
+          return;
+        }
+        loadAccount();
+      }, 3000);
+    });
+  }
+
+  applyLang();
+  start();
+})();
+</script>
+</body></html>
