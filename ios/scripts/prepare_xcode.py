@@ -5,6 +5,7 @@ Runs after `npx cap add ios`, in both the unsigned and signed jobs.
 """
 import argparse
 import plistlib
+import re
 import shutil
 from pathlib import Path
 
@@ -15,6 +16,17 @@ BRIDGE_REF_ID = "D51571071FED79650016851F"
 BRIDGE_BUILD_ID = "D51571081FED79650016851F"
 BRIDGE_NAME = "DrishtiBridgeViewController.swift"
 DEPLOYMENT = "15.0"
+ENTITLEMENTS_NAME = "App.entitlements"
+PUSH_METHODS = """
+    // Drishti: hand the APNs token to Capacitor's push plugin.
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        NotificationCenter.default.post(name: .capacitorDidRegisterForRemoteNotifications, object: deviceToken)
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        NotificationCenter.default.post(name: .capacitorDidFailToRegisterForRemoteNotifications, object: error)
+    }
+"""
 
 
 def additions(path):
@@ -127,6 +139,41 @@ def use_inline_playback(xcode_dir):
     storyboard.write_text(text, encoding="utf-8")
 
 
+def add_push(xcode_dir, project):
+    """Push Notifications: entitlement file, build setting, and AppDelegate token callbacks.
+
+    aps-environment is "development" here. Xcode changes it to production when the app is
+    signed with an App Store or TestFlight distribution profile, so no edit is needed for release.
+    """
+    app_dir = Path(xcode_dir) / "App"
+    (app_dir / ENTITLEMENTS_NAME).write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+        '<plist version="1.0">\n<dict>\n\t<key>aps-environment</key>\n\t<string>development</string>\n</dict>\n</plist>\n',
+        encoding="utf-8",
+    )
+    if "CODE_SIGN_ENTITLEMENTS" not in project:
+        project, count = re.subn(
+            r"^(\s*)(PRODUCT_BUNDLE_IDENTIFIER = [^;\n]+;)$",
+            lambda m: m.group(1) + "CODE_SIGN_ENTITLEMENTS = App/" + ENTITLEMENTS_NAME + ";\n" + m.group(1) + m.group(2),
+            project,
+            flags=re.M,
+        )
+        if count == 0:
+            raise SystemExit("project.pbxproj has no PRODUCT_BUNDLE_IDENTIFIER to attach the entitlements to")
+    delegate = app_dir / "AppDelegate.swift"
+    if not delegate.is_file():
+        raise SystemExit("missing AppDelegate.swift")
+    text = delegate.read_text(encoding="utf-8")
+    if "didRegisterForRemoteNotificationsWithDeviceToken" not in text:
+        end = text.rstrip().rfind("}")
+        if end < 0:
+            raise SystemExit("AppDelegate.swift has no closing brace")
+        text = text[:end].rstrip("\n") + "\n" + PUSH_METHODS + "}\n"
+        delegate.write_text(text, encoding="utf-8")
+    return project
+
+
 def prepare(xcode_dir, additions_path, swift_path, build_number):
     xcode_dir = Path(xcode_dir)
     app_dir = xcode_dir / "App"
@@ -143,6 +190,7 @@ def prepare(xcode_dir, additions_path, swift_path, build_number):
     project = project_path.read_text(encoding="utf-8")
     project = add_source(project)
     use_inline_playback(xcode_dir)
+    project = add_push(xcode_dir, project)
     project = project.replace(
         "IPHONEOS_DEPLOYMENT_TARGET = 13.0;",
         "IPHONEOS_DEPLOYMENT_TARGET = " + DEPLOYMENT + ";",

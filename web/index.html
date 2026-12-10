@@ -538,6 +538,27 @@ body.answer-open #rateCard{display:none}
 .connect-actions{display:flex;gap:8px;margin-top:8px}
 .connect-actions .btn{flex:1;min-height:44px;padding:0 10px}
 .connect-packs{display:flex;gap:8px;margin:8px 0 4px}
+.connect-sec{margin:14px 0 2px;font-size:14px;color:var(--muted);font-weight:700;letter-spacing:.02em}
+.connect-favs{margin-bottom:6px}
+.connect-row.offline .connect-av,.connect-row.offline .connect-main>.spread b{opacity:.55}
+.connect-row.offline .connect-main p{color:var(--muted)}
+.connect-row.focus{outline:2px solid var(--primary);outline-offset:4px;border-radius:12px}
+.connect-dot.off{background:var(--muted);opacity:.6}
+.connect-fav{flex:none;min-width:44px;min-height:44px;border:0;background:none;font-size:22px;line-height:1;color:var(--muted);cursor:pointer;margin:-10px -8px -10px 0}
+.connect-fav.on{color:#d6336c}
+.connect-hours{font-size:13px}
+.connect-notify{display:flex;align-items:center;gap:8px;margin-top:8px;min-height:44px;font-size:14px}
+.connect-notify input{width:20px;height:20px}
+.connect-note{margin:6px 0 0}
+.hours-card .hours-tz{display:block;margin:6px 0 10px}
+.hours-day{display:flex;gap:10px;align-items:flex-start;padding:6px 0;border-top:1px solid var(--line)}
+.hours-day>b{width:52px;flex:none;padding-top:10px}
+.hours-ranges{flex:1;display:flex;flex-direction:column;gap:6px;min-width:0}
+.hours-range{display:flex;gap:6px;align-items:center}
+.hours-range .input{flex:1;min-width:0;margin:0}
+.hours-ranges .sub{padding-top:10px}
+.hours-add{align-self:flex-start;min-height:40px}
+.hours-preview{color:var(--muted);font-size:14px;margin:10px 0}
 .connect-packs .btn.pack{flex:1;min-height:44px;padding:0 8px;background:var(--surface);color:var(--ink);border:1.5px solid var(--line-strong);border-radius:999px;font-weight:700}
 .connect-packs .btn.pack.suggest{border-color:var(--primary);color:var(--primary);background:var(--primary-tint)}
 .wallet-card .wallet-bal{display:block;font-size:22px;line-height:1.2;letter-spacing:-.02em;margin-top:2px}
@@ -850,7 +871,7 @@ window.GITA_VERSES = window.__GITA_INJECTED__ || null;
 <div id="root"></div>
 <div id="sheet" class="sheet-bg" hidden></div>
 <div id="toast" class="toast" role="status" hidden></div>
-<script src="birthpicker.js?v=drishti-v59"></script>
+<script src="birthpicker.js?v=drishti-v60"></script>
 <script>
 'use strict';
 // ------------------------------------------------------------------ config
@@ -3237,6 +3258,7 @@ window.shareGitaCard = () => shareCard('gita');
   maybeShowRate();
 })();
 </script>
-<script src="connect.js?v=drishti-v59"></script>
+<script src="hours-editor.js?v=drishti-v60"></script>
+<script src="connect.js?v=drishti-v60"></script>
 </body>
 </html>

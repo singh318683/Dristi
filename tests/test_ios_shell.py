@@ -76,6 +76,7 @@ PBX = textwrap.dedent("""\
     /* End PBXSourcesBuildPhase section */
 
     \t\t\tIPHONEOS_DEPLOYMENT_TARGET = 13.0;
+    \t\t\tPRODUCT_BUNDLE_IDENTIFIER = com.ikshana.drishti;
     """)
 
 
@@ -90,6 +91,7 @@ def _project(tmp_path):
     with (app / "App" / "Info.plist").open("wb") as handle:
         plistlib.dump(info, handle)
     (app / "App.xcodeproj" / "project.pbxproj").write_text(PBX, encoding="utf-8")
+    (app / "App" / "AppDelegate.swift").write_text("import UIKit\nclass AppDelegate {\n}\n", encoding="utf-8")
     (app / "Podfile").write_text("platform :ios, '13.0'\n", encoding="utf-8")
     story = app / "App" / "Base.lproj"
     story.mkdir()
@@ -131,6 +133,8 @@ def test_prepare_adds_the_plugin_privacy_keys_and_build_number(tmp_path):
     assert again.returncode == 0, again.stderr
     prepared = (app / "App.xcodeproj" / "project.pbxproj").read_text(encoding="utf-8")
     assert prepared.count("DrishtiStore.swift in Sources") == 2
+    assert prepared.count("CODE_SIGN_ENTITLEMENTS = App/App.entitlements;") == 1
+    assert (app / "App" / "App.entitlements").is_file()
     assert prepared.count("DrishtiBridgeViewController.swift in Sources") == 2
     assert (app / "App" / "DrishtiBridgeViewController.swift").read_text(encoding="utf-8").count("allowsInlineMediaPlayback = true") == 1
     story = (app / "App" / "Base.lproj" / "Main.storyboard").read_text(encoding="utf-8")
