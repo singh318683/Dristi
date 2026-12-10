@@ -9,6 +9,8 @@
          Trusted Web Activity; the WebView fallback (SiteActivity) asks for it at runtime. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- "Notify me when online" notifications (Android 13+ asks at runtime, after a favourite is saved). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <queries>
         <intent>
@@ -17,6 +19,7 @@
     </queries>
 
     <application
+        android:name=".DrishtiApp"
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -40,7 +43,7 @@
                  sign-in only for astrologers, and Google Play wording. -->
             <meta-data
                 android:name="android.support.customtabs.trusted.DEFAULT_URL"
-                android:value="https://${siteHost}/?shell=android" />
+                android:value="https://${siteHost}/?shell=android${pushParam}" />
             <meta-data
                 android:name="android.support.customtabs.trusted.DISPLAY_MODE"
                 android:value="immersive" />
@@ -66,6 +69,28 @@
                 android:name="android.support.customtabs.trusted.FILE_PROVIDER_AUTHORITY"
                 android:value="com.ikshana.drishti.fileprovider" />
         </activity>
+
+        <!-- The site opens drishti://push?astro=ID to ask for notification permission and a token. -->
+        <activity
+            android:name=".PushSetupActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.Drishti.Translucent">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="drishti" android:host="push" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".DrishtiMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
 
         <activity
             android:name=".OfflineActivity"

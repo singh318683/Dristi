@@ -13,4 +13,12 @@
     <style name="Theme.Drishti.Launch" parent="Theme.Drishti">
         <item name="android:windowBackground">@color/background</item>
     </style>
+
+    <!-- PushSetupActivity has no screen: it asks for a permission and hands off. -->
+    <style name="Theme.Drishti.Translucent" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
 </resources>

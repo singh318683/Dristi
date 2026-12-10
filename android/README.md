@@ -86,3 +86,16 @@ Redeploy. Open `https://dristi-six.vercel.app/.well-known/assetlinks.json` and c
 6. Ask Acharya one question. Play should show $0.99. After the answer, ask a second question. Play should ask for $0.99 again.
 
 License-tester purchases are not a free question for everyone else. A desktop browser still cannot start a Play purchase.
+
+## Push notifications ("notify me when online")
+
+Off until you add Firebase. Without `app/google-services.json` the app builds and behaves exactly as before (BuildConfig.PUSH_ENABLED is false, the site is not told push exists, and Firebase is never started).
+
+How it works: the site (favourites, PR on main) opens `drishti://push?astro=ID` after someone saves a favourite or switches on "Notify me". `PushSetupActivity` asks for the Android 13+ notification permission, gets the Firebase token, and reopens the site with `#dpush=TOKEN`, which the page sends to `/api/connect/push/register`. A new token is also handed over on the next launch. When an astrologer goes online the server sends a data-only message; `DrishtiMessagingService` shows "<name> is online now", and a tap opens the astrologer list focused on that astrologer.
+
+One-time setup:
+1. console.firebase.google.com > Add project (any name) > Add app > Android > package name `com.ikshana.drishti`. No SHA-1 is needed for messaging.
+2. Download `google-services.json` and put it in `android/app/`. It holds public client config, not a secret, so it can be committed.
+3. Project settings > Service accounts > Generate new private key. Put the whole JSON in Vercel as `FCM_SERVICE_ACCOUNT_JSON` on **both** projects (dristi and drishti-ios share one database). Optional `FCM_PROJECT_ID`.
+4. Build and upload a new bundle (versionCode 6, versionName 1.2.0). In Play Console, no new declaration is needed for notifications.
+5. Add a short mention of notifications to the Play data-safety form: device or other IDs (push token), used for app functionality.
