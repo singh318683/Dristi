@@ -1445,7 +1445,7 @@ def test_ios_shell_cannot_start_a_listing_plan(client, monkeypatch):
     html = open(os.path.join(root, "web", "index.html"), encoding="utf-8").read()
     notes = open(os.path.join(root, "ios", "APP_REVIEW_NOTES.md"), encoding="utf-8").read()
     assert "function nativeShell()" in connect and "X-Drishti-Shell" in connect
-    assert "Your astrologer account isn't active yet." in connect
+    assert "You're approved!" in connect and "Start your free ' + days + '-day trial to go online" in connect
     assert "id=\"astroRegister\"" in connect
     me = html.split("function pageMe()", 1)[1].split("function peopleHtml", 1)[0]
     assert "inIosApp()" in me and "Sign in" in me and "Register as a live astrologer" in me
@@ -2303,10 +2303,13 @@ def test_join_page_is_served_as_a_standalone_page(client):
         assert 'id="joinForm"' in res.text and "/api/connect/apply" in res.text
         assert "X-Drishti-Shell" not in res.text and "connect.js" not in res.text
         assert "under review" in res.text
-    # The app shell does not link to it.
+    # The app shell does not advertise sign-up. The one allowed link is the approved astrologer who has
+    # no plan yet: the app sends them to the website to start the free trial (the plan is sold on the web only).
     root = os.path.join(os.path.dirname(__file__), "..", "web")
-    for name in ("index.html", "connect.js"):
-        assert "/join" not in open(os.path.join(root, name), encoding="utf-8").read()
+    assert "/join" not in open(os.path.join(root, "index.html"), encoding="utf-8").read()
+    connect = open(os.path.join(root, "connect.js"), encoding="utf-8").read()
+    assert connect.count("/join") == connect.count("https://dristi-six.vercel.app/join?signin=1") + connect.count("standalone /join page")
+    assert "https://dristi-six.vercel.app/join?signin=1" in connect
 
 
 def test_web_sign_up_works_when_platforms_is_android_only(client, monkeypatch):
