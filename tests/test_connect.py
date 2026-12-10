@@ -1445,7 +1445,7 @@ def test_ios_shell_cannot_start_a_listing_plan(client, monkeypatch):
     html = open(os.path.join(root, "web", "index.html"), encoding="utf-8").read()
     notes = open(os.path.join(root, "ios", "APP_REVIEW_NOTES.md"), encoding="utf-8").read()
     assert "function nativeShell()" in connect and "X-Drishti-Shell" in connect
-    assert "Your astrologer account isn't active yet." in connect
+    assert "You're approved!" in connect and "Start your free ' + days + '-day trial to go online" in connect
     assert "id=\"astroRegister\"" in connect
     me = html.split("function pageMe()", 1)[1].split("function peopleHtml", 1)[0]
     assert "inIosApp()" in me and "Sign in" in me and "Register as a live astrologer" in me
