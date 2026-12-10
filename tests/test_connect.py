@@ -595,6 +595,17 @@ def test_free_trial_has_no_billing_account(client):
     assert 'trial = 0 if info["trial_used"]' in body
 
 
+def test_admin_can_reinstate_a_removed_astrologer(client):
+    astro_id, _token = seed(client)
+    admin = auth("admin-test-token")
+    removed = client.post("/api/connect/admin/astrologers/" + astro_id, headers=admin, json={"action": "remove"})
+    assert removed.status_code == 200 and removed.json()["status"] == "removed"
+    again = client.post("/api/connect/admin/astrologers/" + astro_id, headers=admin, json={"action": "approve"})
+    assert again.status_code == 200 and again.json()["status"] == "approved"
+    listed = client.get("/api/connect/admin/astrologers", headers=admin).json()["astrologers"]
+    assert [a["status"] for a in listed if a["id"] == astro_id] == ["approved"]
+
+
 def test_admin_reset_password_is_shown_once_and_must_be_changed(client):
     created = client.post("/api/connect/apply", json={
         "email": "reset@example.com", "password": "correct-horse", "name": "Reset Ji",
@@ -767,9 +778,11 @@ const acts = status => adminActions(status).map(item => item.act + ':' + item.la
 if (acts('pending') !== 'approve:Approve,remove:Reject') process.exit(3);
 if (acts('approved') !== 'suspend:Suspend,remove:Remove') process.exit(4);
 if (acts('suspended') !== 'approve:Reinstate,remove:Remove') process.exit(5);
-if (acts('removed') !== '' || acts('') !== '') process.exit(6);
+if (acts('removed') !== 'approve:Reinstate') process.exit(6);
+if (acts('') !== '') process.exit(16);
 if (adminDone('approve', 'pending').join('|') !== 'Approved|स्वीकृत') process.exit(7);
 if (adminDone('approve', 'suspended').join('|') !== 'Reinstated|बहाल किया गया') process.exit(8);
+if (adminDone('approve', 'removed').join('|') !== 'Reinstated|बहाल किया गया') process.exit(17);
 if (adminDone('suspend', 'approved')[0] !== 'Suspended') process.exit(9);
 if (adminDone('remove', 'pending')[0] !== 'Rejected') process.exit(10);
 if (adminDone('remove', 'approved')[0] !== 'Removed') process.exit(11);
