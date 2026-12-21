@@ -819,6 +819,63 @@ def api_admin_reset(astrologer_id: str, request: Request):
     return _run(lambda: store.reset_astro_password(astrologer_id))
 
 
+_PAYOUT_NOW_ERRORS = {
+    "nothing_to_pay": "Unpaid earnings are under $1.00, so there is nothing to pay now.",
+    "payout_method_missing": "This astrologer has not set up PayPal or Stripe payouts.",
+    "payout_in_progress": "Another Pay now for this astrologer is still being sent.",
+    "demo_no_payout": "The review demo has no payouts.",
+}
+
+
+def _payout_now_error(code: str, status: int, message: str) -> HTTPException:
+    return HTTPException(status, {"error": code, "message": message})
+
+
+@router.post("/api/connect/admin/astrologers/{astrologer_id}/payout-now")
+def api_admin_payout_now(astrologer_id: str, request: Request):
+    """Admin 'Pay now': pay all unpaid earnings of one astrologer immediately, skipping the 7-day hold."""
+    _admin(request)
+    try:
+        claim = store.reserve_payout_now(astrologer_id)
+    except store.ConnectError as e:
+        raise _payout_now_error(e.code, e.status, _PAYOUT_NOW_ERRORS.get(e.code, e.message or e.code)) from e
+    payout_id = claim["payout_id"]
+    method = claim["method"]
+    external = ""
+    try:
+        if method == "paypal":
+            if not connect_paypal.configured():
+                raise _payout_now_error("payouts_not_configured", 503, "PayPal payouts are not configured on the server.")
+            try:
+                paid = connect_paypal.send_payout(claim["paypal_email"], claim["amount_cents"], payout_id)
+                external = paid.get("batch_id") or ""
+            except connect_paypal.PayPalError as err:
+                if err.duplicate:
+                    external = payout_id
+                else:
+                    raise _payout_now_error("payout_failed", 502, "PayPal did not accept the payout (" + err.code + "). Nothing was marked paid.") from err
+        else:
+            stripe_key = (os.environ.get("STRIPE_SECRET_KEY") or "").strip()
+            if not stripe_key:
+                raise _payout_now_error("payouts_not_configured", 503, "Stripe payouts are not configured on the server.")
+            if not _payouts_ready(stripe_key, claim["stripe_account"]):
+                raise _payout_now_error("payouts_not_ready", 400, "This astrologer's Stripe account is not ready for payouts.")
+            try:
+                transfer = connect_stripe.create_transfer(stripe_key, claim["amount_cents"], claim["stripe_account"], payout_id)
+                external = transfer.get("id") or ""
+            except connect_stripe.StripeError as err:
+                raise _payout_now_error("payout_failed", 502, "Stripe did not accept the transfer. Nothing was marked paid.") from err
+        if not external:
+            raise _payout_now_error("payout_failed", 502, "The payout provider returned no payout id. Nothing was marked paid.")
+    except HTTPException:
+        store.release_payout_now(payout_id)
+        raise
+    except Exception:
+        store.release_payout_now(payout_id)
+        raise
+    return store.complete_payout_now(payout_id, external, method)
+
+
 @router.post("/api/connect/astro/trial")
 def api_trial(request: Request):
     _gate()
