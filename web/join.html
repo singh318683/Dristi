@@ -499,8 +499,22 @@ a{color:var(--primary);overflow-wrap:anywhere}
 
   // ------------------------------------------------------------------ api ----
   var TOKEN_KEY = 'dr-join-token';
-  function getToken() { try { return sessionStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; } }
-  function setToken(v) { try { if (v) sessionStorage.setItem(TOKEN_KEY, v); else sessionStorage.removeItem(TOKEN_KEY); } catch (e) {} }
+  function getToken() {
+    try {
+      var v = localStorage.getItem(TOKEN_KEY);
+      if (v) return v;
+      var legacy = sessionStorage.getItem(TOKEN_KEY);
+      if (legacy) { localStorage.setItem(TOKEN_KEY, legacy); sessionStorage.removeItem(TOKEN_KEY); return legacy; }
+    } catch (e) {}
+    return '';
+  }
+  function setToken(v) {
+    try {
+      if (v) localStorage.setItem(TOKEN_KEY, v);
+      else localStorage.removeItem(TOKEN_KEY);
+      sessionStorage.removeItem(TOKEN_KEY);
+    } catch (e) {}
+  }
   // A plain browser: no app shell header is sent, so the server treats this as the website.
   function call(path, body, auth) {
     var headers = {'Content-Type': 'application/json'};
