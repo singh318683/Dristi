@@ -22,6 +22,7 @@ log = logging.getLogger("drishti.connect")
 
 PBKDF2_ROUNDS = 50_000
 RING_WAIT_SECONDS = 120
+HEARTBEAT_TIMEOUT_SECONDS = 90
 
 
 class ConnectError(Exception):
@@ -1168,7 +1169,7 @@ def _tick(con, item: dict, moment: datetime) -> None:
         return
     for column, reason in (("user_heartbeat", "user_left"), ("astro_heartbeat", "astro_left")):
         beat = _parse(item.get(column))
-        if beat and (moment - beat).total_seconds() > 50:
+        if beat and (moment - beat).total_seconds() > HEARTBEAT_TIMEOUT_SECONDS:
             _settle(con, item, moment, reason)
             return
 
@@ -1906,6 +1907,7 @@ def earnings(astrologer_id: str) -> dict:
     gross = sum(s["gross_cents"] for s in sessions)
     net = sum(s["astro_cents"] for s in sessions)
     fee = sum(s["platform_cents"] for s in sessions)
+    unpaid = sum(s["astro_cents"] for s in sessions if not s.get("paid"))
     renews = ""
     if plan:
         renews = plan[2] if plan[0] == "trialing" else (plan[3] or "")
@@ -1917,6 +1919,8 @@ def earnings(astrologer_id: str) -> dict:
         "fee_label": money.money_label(fee),
         "net_cents": net,
         "net_label": money.money_label(net),
+        "unpaid_cents": unpaid,
+        "unpaid_label": money.money_label(unpaid),
         "astro_cents": net,
         "platform_cents": fee,
         "plan_status": plan[0] if plan else "none",
@@ -1928,12 +1932,31 @@ def earnings(astrologer_id: str) -> dict:
     }
 
 
+def _payout_monday(moment: datetime) -> datetime:
+    day = moment.astimezone(timezone.utc).date()
+    offset = (7 - day.weekday()) % 7
+    monday = day + timedelta(days=offset)
+    return datetime(monday.year, monday.month, monday.day, 12, 0, 0, tzinfo=timezone.utc)
+
+
 def _next_payout(sessions: list[dict]) -> dict:
-    unpaid = [s for s in sessions if int(s.get("astro_cents") or 0) > 0 and not s.get("paid") and s.get("available_at")]
-    unpaid.sort(key=lambda s: s["available_at"])
-    when = unpaid[0]["available_at"] if unpaid else ""
-    cents = sum(int(s["astro_cents"] or 0) for s in unpaid if s["available_at"] == when) if when else 0
-    return {"next_payout_at": when, "next_payout_cents": cents, "next_payout_label": money.money_label(cents)}
+    items = []
+    for s in sessions:
+        cents = int(s.get("astro_cents") or 0)
+        if cents <= 0 or s.get("paid") or not s.get("available_at"):
+            continue
+        dt = _parse(s["available_at"])
+        if not dt:
+            continue
+        items.append((_payout_monday(dt), cents))
+    if not items:
+        return {"next_payout_at": "", "next_payout_cents": 0, "next_payout_label": money.money_label(0)}
+    items.sort(key=lambda pair: pair[0])
+    earliest = items[0][0]
+    upcoming = _payout_monday(now())
+    target = upcoming if earliest < upcoming else earliest
+    cents = sum(c for monday, c in items if monday <= target)
+    return {"next_payout_at": target.isoformat(), "next_payout_cents": cents, "next_payout_label": money.money_label(cents)}
 
 
 def astro_profile(astrologer_id: str) -> dict:

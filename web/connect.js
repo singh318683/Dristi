@@ -18,6 +18,78 @@
   let generation = 0;
   let greetingCtx = null;
   const seenIncoming = {};
+  let astroCallMinimized = false;
+  let astroTodayCache = null;
+
+  const ASTRO_TOKEN_KEY = 'dr-astro-token';
+  const ASTRO_MUST_CHANGE_KEY = 'dr-astro-must-change';
+  const ASTRO_STATUS_KEY = 'dr-astro-status';
+  function getAstroToken() {
+    try {
+      const v = localStorage.getItem(ASTRO_TOKEN_KEY);
+      if (v) return v;
+      const legacy = sessionStorage.getItem(ASTRO_TOKEN_KEY);
+      if (legacy) { localStorage.setItem(ASTRO_TOKEN_KEY, legacy); sessionStorage.removeItem(ASTRO_TOKEN_KEY); return legacy; }
+    } catch (e) {}
+    return '';
+  }
+  function setAstroToken(token) {
+    try {
+      if (token) localStorage.setItem(ASTRO_TOKEN_KEY, token);
+      else localStorage.removeItem(ASTRO_TOKEN_KEY);
+      sessionStorage.removeItem(ASTRO_TOKEN_KEY);
+    } catch (e) {}
+  }
+  function getAstroFlag(key) {
+    try {
+      const v = localStorage.getItem(key);
+      if (v != null) return v;
+      const legacy = sessionStorage.getItem(key);
+      if (legacy != null) { localStorage.setItem(key, legacy); sessionStorage.removeItem(key); return legacy; }
+    } catch (e) {}
+    return '';
+  }
+  function setAstroFlag(key, value) {
+    try {
+      if (value) localStorage.setItem(key, value);
+      else localStorage.removeItem(key);
+      sessionStorage.removeItem(key);
+    } catch (e) {}
+  }
+  function clearAstroAuth() {
+    setAstroToken('');
+    setAstroFlag(ASTRO_MUST_CHANGE_KEY, '');
+    setAstroFlag(ASTRO_STATUS_KEY, '');
+  }
+  async function withBusy(btn, fn) {
+    if (!btn) return fn();
+    if (btn.disabled) return;
+    const prev = btn.innerHTML;
+    btn.disabled = true;
+    btn.setAttribute('aria-busy', 'true');
+    btn.innerHTML = '<span class="pay-spin" aria-hidden="true"></span> ' + prev;
+    try { return await fn(); }
+    finally {
+      btn.disabled = false;
+      btn.removeAttribute('aria-busy');
+      btn.innerHTML = prev;
+    }
+  }
+  function skelBlock(h) {
+    return typeof skel === 'function' ? skel(h) : '<div class="skel" style="height:' + h + 'px;margin-bottom:10px"></div>';
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || !live) return;
+    beat().catch(() => {});
+    if (live.session && live.session.mode === 'call' && live.session.status === 'active') {
+      const state = live.room && live.room.state;
+      if (!live.room || state === 'disconnected') {
+        live.voiceJoined = false;
+        live.joining = false;
+        joinVoice();
+      }
+    }
+  });
 
   function on() {
     return !!(typeof S !== 'undefined' && S.status && S.status.astrologer_connect);
@@ -80,6 +152,14 @@
       releasePrimedMic();
       releaseDemoVoice();
     }
+    const dock = document.getElementById('astroCallDock');
+    if (dock) dock.remove();
+    const bar = document.getElementById('returnCallBar');
+    if (bar) bar.remove();
+    const overlay = document.getElementById('kundliOverlay');
+    if (overlay) overlay.remove();
+    document.body.classList.remove('call-minimized');
+    astroCallMinimized = false;
     live = null;
     beating = false;
   }
@@ -93,7 +173,7 @@
     document.body.classList.add('sheet-lock', 'connect-open');
     const root = document.getElementById('root');
     if (root) root.setAttribute('aria-hidden', 'true');
-    sh.onclick = e => { if (e.target === sh && window.closeSheet) closeSheet(); };
+    sh.onclick = e => { if (e.target === sh && !(opts && opts.live) && window.closeSheet) closeSheet(); };
     const x = sh.querySelector('[data-x]');
     if (x) x.onclick = () => closeSheet();
     const dlg = sh.querySelector('.sheet');
@@ -624,7 +704,61 @@
     const cost = $('#connectCost');
     if (node) node.textContent = reading.time;
     if (cost) cost.textContent = reading.cost;
+    const barTime = document.getElementById('returnCallTime');
+    if (barTime) barTime.textContent = reading.time;
     paintVoiceDebug(live.room);
+  }
+  function updateReturnBar(show, onReturn) {
+    let bar = document.getElementById('returnCallBar');
+    if (!show || !live) {
+      if (bar) bar.remove();
+      return;
+    }
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'returnCallBar';
+      bar.className = 'return-call-bar';
+      document.body.appendChild(bar);
+    }
+    const reading = clockReading(live.session);
+    const label = live.session && live.session.mode === 'call' ? tr('Call in progress', 'कॉल चल रही है') : tr('Session in progress', 'सत्र चल रहा है');
+    bar.innerHTML = '<span>' + esc(label) + ' · <span id="returnCallTime">' + esc(reading.time) + '</span></span><button type="button" class="btn" id="returnCallBtn">' + tr('Return to call', 'कॉल पर लौटें') + '</button>';
+    const btn = document.getElementById('returnCallBtn');
+    if (btn) btn.onclick = () => { if (onReturn) onReturn(); };
+  }
+  function minimizeUserCall() {
+    const sh = document.getElementById('sheet');
+    if (!sh || !sh.classList.contains('connect-live')) return;
+    sh.hidden = true;
+    document.body.classList.remove('sheet-lock', 'connect-open');
+    document.body.classList.add('call-minimized');
+    const root = document.getElementById('root');
+    if (root) root.removeAttribute('aria-hidden');
+    updateReturnBar(true, restoreUserCall);
+  }
+  function restoreUserCall() {
+    const sh = document.getElementById('sheet');
+    if (!sh || !sh.classList.contains('connect-live')) { updateReturnBar(false); return; }
+    sh.hidden = false;
+    document.body.classList.add('sheet-lock', 'connect-open');
+    document.body.classList.remove('call-minimized');
+    const root = document.getElementById('root');
+    if (root) root.setAttribute('aria-hidden', 'true');
+    updateReturnBar(false);
+  }
+  function minimizeAstroCall() {
+    const dock = document.getElementById('astroCallDock');
+    if (!dock || !live || live.role !== 'astrologer') return;
+    dock.hidden = true;
+    astroCallMinimized = true;
+    updateReturnBar(true, restoreAstroCall);
+  }
+  function restoreAstroCall() {
+    const dock = document.getElementById('astroCallDock');
+    if (!dock || !live || live.role !== 'astrologer') { updateReturnBar(false); return; }
+    dock.hidden = false;
+    astroCallMinimized = false;
+    updateReturnBar(false);
   }
   function syncClock() {
     const ticking = !!(live && clockReading(live.session).ticking);
@@ -903,8 +1037,7 @@
       audio.setAttribute('webkit-playsinline', '');
       audio.setAttribute('autoplay', '');
     }
-    const host = document.querySelector('.call-screen') || document.getElementById('astroSession') || document.body;
-    if (audio.parentNode !== host) host.appendChild(audio);
+    if (audio.parentNode !== document.body) document.body.appendChild(audio);
     return audio;
   }
   function releaseDemoVoice() {
@@ -1017,7 +1150,7 @@
     return {people: people, tracks: tracks};
   }
   function paintVoiceDebug(room) {
-    if (!voiceDebugOn && !(live && live.role === 'astrologer')) return;
+    if (!voiceDebugOn) return;
     let el = document.getElementById('voiceDebug');
     if (!el) {
       el = document.createElement('p');
@@ -1116,6 +1249,17 @@
     const onTrack = track => attachRemoteAudio(track);
     if (mod.RoomEvent && mod.RoomEvent.TrackSubscribed) room.on(mod.RoomEvent.TrackSubscribed, onTrack);
     else room.on('trackSubscribed', onTrack);
+    const onDisconnect = () => {
+      if (!live || live.room !== room) return;
+      if (live.session && live.session.status === 'active') {
+        live.voiceJoined = false;
+        if (document.visibilityState === 'visible') {
+          setTimeout(() => { if (live && live.session && live.session.status === 'active' && !live.voiceJoined) joinVoice(); }, 1500);
+        }
+      }
+    };
+    if (mod.RoomEvent && mod.RoomEvent.Disconnected) room.on(mod.RoomEvent.Disconnected, onDisconnect);
+    else room.on('disconnected', onDisconnect);
     watchPlayback(room, mod);
     if (room.state !== 'connected') await room.connect(info.url, info.token);
     if (live) live.room = room;
@@ -1403,22 +1547,26 @@
   function signInForm() {
     return `<form class="card" id="astroLogin"><h3>${tr('Sign in', 'साइन इन')}</h3>
       <p class="sub">${tr('Sign in to answer live chats and calls.', 'लाइव चैट और कॉल का जवाब देने के लिए साइन इन करें।')}</p>
-      <input class="input" id="astroEmail" type="email" autocomplete="username" aria-label="${tr('Email', 'ईमेल')}" placeholder="${tr('Email', 'ईमेल')}">
-      <input class="input" id="astroPass" type="password" autocomplete="current-password" aria-label="${tr('Password', 'पासवर्ड')}" placeholder="${tr('Password', 'पासवर्ड')}">
-      <button class="btn block" type="submit">${tr('Sign in', 'साइन इन')}</button>
+      <div class="field"><label class="lbl" for="astroEmail">${tr('Email', 'ईमेल')}</label>
+        <input class="input" id="astroEmail" type="email" autocomplete="username" aria-label="${tr('Email', 'ईमेल')}" placeholder="${tr('you@example.com', 'you@example.com')}"></div>
+      <div class="field"><label class="lbl" for="astroPass">${tr('Password', 'पासवर्ड')}</label>
+        <input class="input" id="astroPass" type="password" autocomplete="current-password" aria-label="${tr('Password', 'पासवर्ड')}" placeholder="${tr('Password', 'पासवर्ड')}"></div>
+      <button class="btn block" id="astroSignInBtn" type="submit">${tr('Sign in', 'साइन इन')}</button>
       <button class="btn quiet" type="button" id="forgotPass">${tr('Forgot password?', 'पासवर्ड भूल गए?')}</button>
       <p class="sub" id="forgotNote" hidden>${tr('Contact Drishti support to reset your password.', 'पासवर्ड रीसेट करने के लिए दृष्टि सहायता से संपर्क करें।')} <a href="mailto:ikshanasolution123@gmail.com">ikshanasolution123@gmail.com</a></p></form>`;
   }
   function bindSignIn() {
     // TODO: when SMTP_HOST, SMTP_USER, and SMTP_PASSWORD are set, email a one-time reset link instead of asking the astrologer to contact support.
     const form = $('#astroLogin');
-    if (form) form.onsubmit = async e => {
+    if (form) form.onsubmit = e => {
       e.preventDefault();
-      try {
-        const got = await api('/api/connect/astro/login', {email: $('#astroEmail').value, password: $('#astroPass').value});
-        rememberAstro(got);
-        render();
-      } catch (err) { showSignInErr(err); }
+      withBusy($('#astroSignInBtn'), async () => {
+        try {
+          const got = await api('/api/connect/astro/login', {email: $('#astroEmail').value, password: $('#astroPass').value});
+          rememberAstro(got);
+          render();
+        } catch (err) { showSignInErr(err); }
+      });
     };
     const forgot = $('#forgotPass');
     if (forgot) forgot.onclick = () => { const note = $('#forgotNote'); if (note) note.hidden = false; };
@@ -1460,12 +1608,15 @@
       <div class="card"><h3>${tr('Account', 'खाता')}</h3>
         <p class="sub">${tr('You can review the Terms of Service and Privacy Policy, or delete this account.', 'आप सेवा की शर्तें और गोपनीयता नीति देख सकते हैं, या यह खाता हटा सकते हैं।')}</p>
         <p class="legal"><a href="terms.html">${tr('Terms of Service', 'सेवा की शर्तें')}</a> · <a href="privacy.html">${tr('Privacy Policy', 'गोपनीयता नीति')}</a></p>
+        <button type="button" class="btn quiet" id="astroSignOut" style="margin-bottom:8px">${tr('Sign out', 'साइन आउट')}</button>
         <button type="button" class="danger" id="deleteAstro">${tr('Delete astrologer account', 'ज्योतिषी खाता हटाएँ')}</button></div>
       <button type="button" class="btn quiet astro-switch" id="switchUserInactive">${tr('Switch to User mode', 'उपयोगकर्ता मोड पर जाएँ')}</button>`;
     const leave = $('#switchUserInactive');
     if (leave) leave.onclick = switchToUser;
+    const signOut = $('#astroSignOut');
+    if (signOut) signOut.onclick = signOutAstro;
     const remove = $('#deleteAstro');
-    if (remove) remove.onclick = () => openAstroDelete(sessionStorage.getItem('dr-astro-token') || '');
+    if (remove) remove.onclick = () => openAstroDelete(getAstroToken());
     const again = $('#recheckPlan');
     if (again) again.onclick = () => render();
   }
@@ -1516,49 +1667,138 @@
     const view = await api('/api/connect/sessions/' + id + '/end', {device: ''}, token);
     showAstroSummary(view);
   }
+  function hasChartDetails(chart) {
+    return !!(chart && typeof chart === 'object' && chart.date && chart.place && typeof chart.place === 'object' && chart.place.lat != null && chart.place.lon != null && chart.place.tz);
+  }
+  async function openClientKundli(session) {
+    if (!hasChartDetails(session && session.chart)) {
+      showErr(new Error(tr('Birth details are incomplete for this client.', 'इस ग्राहक का जन्म विवरण अधूरा है।')));
+      return;
+    }
+    let overlay = document.getElementById('kundliOverlay');
+    if (!overlay) {
+      overlay = document.createElement('div');
+      overlay.id = 'kundliOverlay';
+      overlay.className = 'kundli-overlay';
+      document.body.appendChild(overlay);
+    }
+    const who = seekerLabel(session);
+    const born = chartLine(session.chart);
+    overlay.hidden = false;
+    overlay.innerHTML = `<div class="kundli-drawer" role="dialog" aria-modal="true" aria-label="${esc(who)} ${tr('Kundli', 'कुंडली')}">
+      <div class="kundli-drawer-head">
+        <div class="grow"><b>${esc(who)} · ${tr('Kundli', 'कुंडली')}</b><div class="small muted">${esc(born)}</div></div>
+        <button type="button" class="iconbtn" id="kundliClose" aria-label="${tr('Close', 'बंद करें')}">${typeof I !== 'undefined' && I.x ? I.x() : '×'}</button>
+      </div>
+      <div class="kundli-drawer-body" id="kundliDrawerBody">${skelBlock(240)}${skelBlock(80)}</div>
+    </div>`;
+    const closeOverlay = () => { overlay.hidden = true; };
+    overlay.onclick = e => { if (e.target === overlay) closeOverlay(); };
+    const closeBtn = $('#kundliClose', overlay);
+    if (closeBtn) closeBtn.onclick = closeOverlay;
+    let c = live && live.kundliCache;
+    if (!c) {
+      try {
+        c = await api('/api/chart', session.chart);
+        if (live) live.kundliCache = c;
+      } catch (err) {
+        const body = $('#kundliDrawerBody', overlay);
+        if (body) body.innerHTML = `<p>${esc(err && err.message || tr('Could not load chart.', 'कुंडली लोड नहीं हो सकी।'))}</p>`;
+        return;
+      }
+    }
+    const drawerBody = $('#kundliDrawerBody', overlay);
+    if (!drawerBody) return;
+    let div = 'd1';
+    let style = (typeof S !== 'undefined' && S.style) ? S.style : 'north';
+    let panel = 'planets';
+    const panels = {
+      planets: [tr('Planets', 'ग्रह'), () => typeof planetsHtml === 'function' ? planetsHtml(c) : ''],
+      houses: [tr('Houses', 'भाव'), () => typeof housesHtml === 'function' ? housesHtml(c) : ''],
+      periods: [tr('Periods', 'दशा'), () => typeof periodsHtml === 'function' ? periodsHtml(c) : ''],
+      yogas: [tr('Yogas', 'योग'), () => typeof yogasHtml === 'function' ? yogasHtml(c) : ''],
+      doshas: [tr('Doshas', 'दोष'), () => typeof doshasHtml === 'function' ? doshasHtml(c) : ''],
+      today: [tr('Today', 'आज'), () => typeof transitsHtml === 'function' ? transitsHtml(c) : ''],
+    };
+    const paintDrawer = () => {
+      drawerBody.innerHTML = `
+        <div class="spread" style="margin-bottom:8px">
+          <div class="seg" id="kdDiv" role="group"><button type="button" data-v="d1" aria-pressed="${div === 'd1'}">D1</button><button type="button" data-v="d9" aria-pressed="${div === 'd9'}">D9</button></div>
+          <div class="seg" id="kdSty" role="group"><button type="button" data-v="north" aria-pressed="${style === 'north'}">${tr('North', 'उत्तर')}</button><button type="button" data-v="south" aria-pressed="${style === 'south'}">${tr('South', 'दक्षिण')}</button></div>
+        </div>
+        <div class="chartwrap" id="kdSvg">${typeof chartSVG === 'function' ? chartSVG(c, div, style) : ''}</div>
+        <div class="chips" id="kdTabs" style="margin:12px 0">${Object.entries(panels).map(([k, [lbl]]) => `<button type="button" class="chip" data-p="${k}" aria-pressed="${panel === k}">${lbl}</button>`).join('')}</div>
+        <div id="kdPanel">${panels[panel][1]()}</div>`;
+      drawerBody.querySelectorAll('#kdDiv button').forEach(b => b.onclick = () => { div = b.dataset.v; paintDrawer(); });
+      drawerBody.querySelectorAll('#kdSty button').forEach(b => b.onclick = () => { style = b.dataset.v; paintDrawer(); });
+      drawerBody.querySelectorAll('#kdTabs button').forEach(b => b.onclick = () => { panel = b.dataset.p; paintDrawer(); });
+    };
+    paintDrawer();
+  }
   function openAstroSession(session, token) {
-    if (live && live.role === 'astrologer' && live.id === session.id && $('#connectLog')) {
+    let dock = document.getElementById('astroCallDock');
+    if (live && live.role === 'astrologer' && live.id === session.id && dock && $('#connectLog', dock)) {
       live.session = session;
       live.token = token;
+      dock.hidden = false;
+      astroCallMinimized = false;
+      updateReturnBar(false);
       syncClock();
       paintMeter(session);
       showMessages([]);
       return;
     }
     stopPortalPoll();
-    const body = $('#portalBody') || portalRoot(tr('Session', 'सत्र'));
     const who = seekerLabel(session);
     const asked = (session.question || '').trim() || tr('No question yet', 'अभी कोई प्रश्न नहीं');
     const born = chartLine(session.chart);
+    const canChart = hasChartDetails(session.chart);
     const call = session.mode === 'call';
-    body.innerHTML = `<div class="astro-session" id="astroSession">
+    if (!dock) {
+      dock = document.createElement('div');
+      dock.id = 'astroCallDock';
+      dock.className = 'astro-call-dock';
+      document.body.appendChild(dock);
+    }
+    dock.hidden = false;
+    astroCallMinimized = false;
+    updateReturnBar(false);
+    dock.innerHTML = `<div class="astro-call-in"><div class="astro-session" id="astroSession">
       <div class="connect-head">
         <div class="connect-av" aria-hidden="true">${esc(who.slice(0, 1) || '?')}</div>
         <div class="grow"><b>${esc(who)}</b> <span class="tag">${tr('In a session', 'सत्र में')}</span>
           <span class="connect-meter"><span id="connectClock">00:00</span> · ${tr('Gross', 'कुल')} <span id="connectCost">${esc(session.cost_label || '$0.00')}</span> · ${tr('Fee', 'शुल्क')} <span id="connectFee">${esc(session.fee_label || '$0.00')}</span> · ${tr('Net', 'शुद्ध')} <span id="connectNet">${esc(session.net_label || '$0.00')}</span></span>
         </div>
+        <button type="button" class="btn quiet" id="astroMinimize" style="min-height:36px;padding:6px 10px;font-size:13px">${tr('Tabs', 'टैब')}</button>
       </div>
       <p>${esc(asked)}</p>
       ${born ? `<p class="sub">${esc(born)}</p>` : ''}
+      ${canChart ? `<button type="button" class="btn quiet kundli-btn" id="astroViewKundli">${typeof I !== 'undefined' && I.chart ? I.chart(18) : ''} ${tr('View Kundli', 'कुंडली देखें')}</button>` : ''}
       ${call ? `<p class="sub" id="connectVoice"></p><div class="call-controls"><button type="button" class="btn quiet" id="connectMute" aria-pressed="false">${tr('Mute', 'म्यूट')}</button><button type="button" class="btn" id="connectEnd">${tr('End session', 'सत्र समाप्त')}</button></div>` : `<button type="button" class="btn" id="connectEnd">${tr('End session', 'सत्र समाप्त')}</button>`}
       <div class="connect-log" id="connectLog"></div>
       <form id="connectForm" class="ask-bar"><textarea id="connectInput" rows="1" maxlength="2000" aria-label="${tr('Message', 'संदेश')}"></textarea><button type="submit" class="btn" id="connectSend">${tr('Send', 'भेजें')}</button></form>
-      <button type="button" class="btn quiet" id="connectReport">${tr('Report', 'रिपोर्ट')}</button>
-      <button type="button" class="btn quiet" id="connectBlock">${tr('Block', 'ब्लॉक')}</button>
-    </div>`;
+      <div class="admin-acts">
+        <button type="button" class="btn quiet" id="connectReport">${tr('Report', 'रिपोर्ट')}</button>
+        <button type="button" class="btn quiet" id="connectBlock">${tr('Block', 'ब्लॉक')}</button>
+      </div>
+    </div></div>`;
     watch(session, 'astrologer', token);
     if (call) {
       setVoiceNote(tr('Waiting for the call to start.', 'कॉल शुरू होने की प्रतीक्षा।'));
       if (session.status === 'active') joinVoice();
-      bindMute($('#connectMute'));
+      bindMute($('#connectMute', dock));
     }
-    const end = $('#connectEnd');
-    if (end) end.onclick = () => finishAstro(token).catch(showErr);
-    const form = $('#connectForm');
+    const minBtn = $('#astroMinimize', dock);
+    if (minBtn) minBtn.onclick = minimizeAstroCall;
+    const kundliBtn = $('#astroViewKundli', dock);
+    if (kundliBtn) kundliBtn.onclick = () => withBusy(kundliBtn, () => openClientKundli(live && live.session || session));
+    const end = $('#connectEnd', dock);
+    if (end) end.onclick = () => withBusy(end, () => finishAstro(token).catch(showErr));
+    const form = $('#connectForm', dock);
     if (form) form.onsubmit = e => { e.preventDefault(); sendAstro(token).catch(showErr); };
-    const reportBtn = $('#connectReport');
+    const reportBtn = $('#connectReport', dock);
     if (reportBtn) reportBtn.onclick = () => openReport(session, token);
-    const blockBtn = $('#connectBlock');
+    const blockBtn = $('#connectBlock', dock);
     if (blockBtn) blockBtn.onclick = () => api('/api/connect/block', {device: session.device, astrologer_id: session.astrologer_id}, token).then(() => {
       if (window.toast) toast(tr('Seeker blocked', 'साधक ब्लॉक हो गए'));
       finishAstro(token).catch(showErr);
@@ -1629,11 +1869,11 @@
     }).join('')
       || `<p class="sub">${tr('No waiting chat or call.', 'कोई प्रतीक्षारत चैट या कॉल नहीं।')}</p>`;
     if (waiting.some(s => s.mode === 'call')) preloadLiveKit();
-    host.querySelectorAll('[data-accept]').forEach(b => b.onclick = () => {
+    host.querySelectorAll('[data-accept]').forEach(b => b.onclick = () => withBusy(b, () => {
       const item = waiting.find(s => s.id === b.dataset.accept);
       if (item && item.mode === 'call') primeCallAudio();
-      api('/api/connect/sessions/' + b.dataset.accept + '/accept', {}, token).then(view => openAstroSession(view, token)).catch(showErr);
-    });
+      return api('/api/connect/sessions/' + b.dataset.accept + '/accept', {}, token).then(view => openAstroSession(view, token)).catch(showErr);
+    }));
   }
   function watchIncoming(token) {
     stopPortalPoll();
@@ -1669,10 +1909,26 @@
     else if (typeof render === 'function') render();
   }
   function switchToUser() {
+    if (live && live.role === 'astrologer') {
+      if (!window.confirm(tr('You are in a live session. Switching to User mode will disconnect the call. Continue?', 'आप लाइव सत्र में हैं। उपयोगकर्ता मोड पर जाने से कॉल कट जाएगी। आगे बढ़ें?'))) return;
+      stop();
+    }
     store.set('app-mode', 'user');
     document.body.classList.remove('astro-mode');
     if (location.hash) location.hash = '';
     else if (typeof render === 'function') render();
+  }
+  function signOutAstro() {
+    if (live && live.role === 'astrologer') {
+      if (!window.confirm(tr('You are in a live session. Signing out will disconnect the call. Continue?', 'आप लाइव सत्र में हैं। साइन आउट करने से कॉल कट जाएगी। आगे बढ़ें?'))) return;
+      stop();
+    }
+    stopPortalPoll();
+    stopUserPoll();
+    clearAstroAuth();
+    store.set('app-mode', 'user');
+    document.body.classList.remove('astro-mode');
+    if (typeof render === 'function') render();
   }
   function payoutMonday(iso) {
     const day = String(iso || '').slice(0, 10);
@@ -1727,6 +1983,46 @@
       onError: showErr,
     });
   }
+  function loadAstroTodayCard(host) {
+    if (!host) return;
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const lang = (typeof S !== 'undefined' && S.lang === 'hi') ? 'hi' : 'en';
+    const p = (typeof activeProfile === 'function' && activeProfile()) || null;
+    const place = (p && p.place && p.place.lat != null) ? p.place : {name: 'New Delhi, India', lat: 28.6139, lon: 77.2090, tz: 'Asia/Kolkata'};
+    const cacheKey = todayIso + '|' + lang + '|' + place.lat + '|' + place.lon;
+    const renderToday = (g, h) => {
+      if (!host.isConnected) return;
+      const pan = typeof panchangHtml === 'function'
+        ? panchangHtml(g, {place: place})
+        : `<p>${esc(g.tithi && g.tithi[lang] || '')} · ${esc(g.nakshatra && g.nakshatra[lang] || '')}</p>`;
+      const trMap = (h && h.transits) || {};
+      const order = ['Sun', 'Moon', 'Mars', 'Mercury', 'Jupiter', 'Venus', 'Saturn', 'Rahu', 'Ketu'];
+      const pills = order.filter(k => trMap[k]).map(k => {
+        const v = trMap[k];
+        const pLbl = typeof plName === 'function' ? plName(k) : k;
+        const sLbl = typeof signName === 'function' ? signName(v.sign) : v.sign;
+        const ret = v.retrograde && k !== 'Rahu' && k !== 'Ketu' ? ' ℞' : '';
+        return `<div class="transit-pill"><b>${esc(pLbl)}${ret}</b><span>${esc(sLbl)}</span></div>`;
+      }).join('');
+      host.innerHTML = `<h3>${tr("Today's Panchang & transits", 'आज का पंचांग और गोचर')}</h3>
+        ${pan}
+        ${pills ? `<h4 style="margin:12px 0 4px;font-size:14px">${tr("Today's planetary transits", 'आज के ग्रह गोचर')}</h4><div class="transit-grid">${pills}</div>` : ''}`;
+    };
+    if (astroTodayCache && astroTodayCache.key === cacheKey) {
+      renderToday(astroTodayCache.g, astroTodayCache.h);
+      return;
+    }
+    host.innerHTML = `<h3>${tr("Today's Panchang & transits", 'आज का पंचांग और गोचर')}</h3>${skelBlock(76)}`;
+    Promise.all([
+      api(`/api/panchang?lat=${encodeURIComponent(place.lat)}&lon=${encodeURIComponent(place.lon)}&tz=${encodeURIComponent(place.tz)}&date=${encodeURIComponent(todayIso)}`),
+      api(`/api/horoscope?sign=Aries&lang=${encodeURIComponent(lang)}&date=${encodeURIComponent(todayIso)}`).catch(() => ({})),
+    ]).then(([g, h]) => {
+      astroTodayCache = {key: cacheKey, g: g, h: h};
+      renderToday(g, h);
+    }).catch(() => {
+      if (host.isConnected) host.innerHTML = `<h3>${tr("Today's Panchang & transits", 'आज का पंचांग और गोचर')}</h3><p class="sub">${tr('Could not load today’s panchang right now.', 'आज का पंचांग अभी लोड नहीं हो सका।')}</p>`;
+    });
+  }
   function renderAstroMode(desk, money, me, token) {
     preloadLiveKit();
     if (sessionStorage.getItem('dr-astro-return') === 'earn') {
@@ -1739,17 +2035,18 @@
     document.body.classList.add('astro-mode');
     document.body.classList.remove('app-fit');
     const root = document.getElementById('root');
+    const ic = typeof I !== 'undefined' ? I : {};
     const tabs = [
-      ['dash', tr('Dashboard', 'डैशबोर्ड')],
-      ['sessions', tr('Sessions', 'सत्र')],
-      ['earn', tr('Earnings', 'कमाई')],
-      ['settings', tr('Settings', 'सेटिंग')],
+      ['dash', ic.home ? ic.home() : '', tr('Dashboard', 'डैशबोर्ड')],
+      ['sessions', ic.ask ? ic.ask() : '', tr('Sessions', 'सत्र')],
+      ['earn', ic.coins ? ic.coins(24) : '', tr('Earnings', 'कमाई')],
+      ['settings', ic.gear ? ic.gear() : '', tr('Settings', 'सेटिंग')],
     ];
     root.innerHTML = `<div class="astro-app" id="astroApp">
       <header class="top"><span class="tag astro-badge">${tr('Astrologer mode', 'ज्योतिषी मोड')}</span><b>${esc(me.name || '')}</b></header>
       <div id="portalBody"></div>
       <button type="button" class="btn quiet astro-switch" id="switchUser">${tr('Switch to User mode', 'उपयोगकर्ता मोड पर जाएँ')}</button>
-      <nav class="bottom astro-nav" aria-label="${tr('Astrologer', 'ज्योतिषी')}"><div class="in">${tabs.map(([k, label]) => `<button type="button" data-tab="${k}" ${k === tab ? 'aria-current="page"' : ''}>${label}</button>`).join('')}</div></nav>
+      <nav class="bottom astro-nav" aria-label="${tr('Astrologer', 'ज्योतिषी')}"><div class="in">${tabs.map(([k, ico, label]) => `<button type="button" data-tab="${k}" ${k === tab ? 'aria-current="page"' : ''}><span class="ico">${ico}</span>${label}</button>`).join('')}</div></nav>
     </div>`;
     const main = $('#portalBody');
     const plans = planCards();
@@ -1766,10 +2063,12 @@
       $('#payoutBack').onclick = () => { sessionStorage.setItem('dr-astro-tab', 'earn'); renderAstroMode(desk, money, me, token); };
     } else if (tab === 'paypal') {
       main.innerHTML = `<h2>PayPal</h2><form class="card" id="paypalForm">
-        <input class="input" id="paypalEmail" type="email" autocomplete="email" aria-label="${tr('PayPal email', 'PayPal ईमेल')}" placeholder="${tr('PayPal email', 'PayPal ईमेल')}">
-        <input class="input" id="paypalConfirm" type="email" autocomplete="email" aria-label="${tr('Confirm PayPal email', 'PayPal ईमेल की पुष्टि')}" placeholder="${tr('Confirm PayPal email', 'PayPal ईमेल की पुष्टि')}">
+        <div class="field"><label class="lbl" for="paypalEmail">${tr('PayPal email', 'PayPal ईमेल')}</label>
+          <input class="input" id="paypalEmail" type="email" autocomplete="email" aria-label="${tr('PayPal email', 'PayPal ईमेल')}" placeholder="${tr('PayPal email', 'PayPal ईमेल')}"></div>
+        <div class="field"><label class="lbl" for="paypalConfirm">${tr('Confirm PayPal email', 'PayPal ईमेल की पुष्टि')}</label>
+          <input class="input" id="paypalConfirm" type="email" autocomplete="email" aria-label="${tr('Confirm PayPal email', 'PayPal ईमेल की पुष्टि')}" placeholder="${tr('Confirm PayPal email', 'PayPal ईमेल की पुष्टि')}"></div>
         <p class="sub">${tr('Payouts are sent in USD. PayPal may charge a conversion fee.', 'भुगतान USD में भेजे जाते हैं। PayPal रूपांतरण शुल्क ले सकता है।')}</p>
-        <button class="btn block" type="submit">${tr('Save PayPal', 'PayPal सहेजें')}</button></form>
+        <button class="btn block" id="paypalSaveBtn" type="submit">${tr('Save PayPal', 'PayPal सहेजें')}</button></form>
         <button type="button" class="btn quiet" id="payoutBack">${tr('Back', 'वापस')}</button>`;
       $('#paypalForm').onsubmit = e => {
         e.preventDefault();
@@ -1779,33 +2078,45 @@
           showErr(new Error(tr('Enter the same PayPal email twice.', 'वही PayPal ईमेल दो बार लिखें।')));
           return;
         }
-        api('/api/connect/astro/payout', {method: 'paypal', paypal_email: email, confirm_email: confirm}, token).then(() => {
+        withBusy($('#paypalSaveBtn'), () => api('/api/connect/astro/payout', {method: 'paypal', paypal_email: email, confirm_email: confirm}, token).then(() => {
           if (window.toast) toast(tr('PayPal saved', 'PayPal सहेजा गया'));
           sessionStorage.setItem('dr-astro-tab', 'earn');
           render();
-        }).catch(showErr);
+        }).catch(showErr));
       };
       $('#payoutBack').onclick = () => { sessionStorage.setItem('dr-astro-tab', 'choose'); renderAstroMode(desk, money, me, token); };
     } else if (tab === 'sessions') {
-      const live = desk.session && desk.session.status === 'active' ? `<div class="card"><b>${tr('Active', 'चल रहा')}</b><p>${esc(desk.session.mode || '')} · ${esc(desk.session.seeker_name || tr('Seeker', 'साधक'))}</p><button type="button" class="btn" id="openLive">${tr('Open session', 'सत्र खोलें')}</button></div>` : '';
-      const past = (money.sessions || []).map(s => `<div class="card"><b>${esc(s.mode || '')}</b><p>${esc(String(s.ended_at || '').slice(0, 16).replace('T', ' '))} · ${esc(s.paid ? tr('Paid', 'भुगतान') : tr('Unpaid', 'बाकी'))}</p><p>${tr('Net', 'शुद्ध')} $${((Number(s.astro_cents) || 0) / 100).toFixed(2)}</p></div>`).join('')
+      const liveCard = desk.session && desk.session.status === 'active' ? `<div class="card"><b>${tr('Active', 'चल रहा')}</b><p>${esc(desk.session.mode || '')} · ${esc(desk.session.seeker_name || tr('Seeker', 'साधक'))}</p><button type="button" class="btn" id="openLive">${tr('Open session', 'सत्र खोलें')}</button></div>` : '';
+      const past = (money.sessions || []).map(s => {
+        const gross = ((Number(s.gross_cents != null ? s.gross_cents : s.billed_cents) || 0) / 100).toFixed(2);
+        const fee = ((Number(s.platform_cents) || 0) / 100).toFixed(2);
+        const net = ((Number(s.astro_cents) || 0) / 100).toFixed(2);
+        const modeLbl = s.mode === 'call' ? tr('Call', 'कॉल') : tr('Chat', 'चैट');
+        return `<div class="card"><div class="spread"><b>${esc(modeLbl)}</b><span class="tag">${esc(s.paid ? tr('Paid', 'भुगतान') : tr('Unpaid', 'बाकी'))}</span></div>
+          <p class="small muted">${esc(String(s.ended_at || '').slice(0, 16).replace('T', ' '))}</p>
+          <p class="session-breakdown">${tr('Gross', 'कुल')} ${gross} · ${tr('Drishti fee', 'दृष्टि शुल्क')} ${fee} · <b>${tr('Net', 'शुद्ध')} ${net}</b></p></div>`;
+      }).join('')
         || `<p class="sub">${tr('No past sessions yet.', 'अभी कोई पुराना सत्र नहीं।')}</p>`;
-      main.innerHTML = `<h2>${tr('Sessions', 'सत्र')}</h2>${live}${past}`;
+      main.innerHTML = `<h2>${tr('Sessions', 'सत्र')}</h2>${liveCard}${past}`;
       const open = $('#openLive');
       if (open) open.onclick = () => openAstroSession(desk.session, token);
     } else if (tab === 'earn') {
-      main.innerHTML = `<h2>${tr('Earnings', 'कमाई')}</h2><div class="card" id="earnings"><h3>${tr('Summary', 'सारांश')}</h3>
-        <p>${tr('Gross', 'कुल')} ${esc(money.gross_label || '$0.00')}</p>
-        <p>${tr('Drishti fee', 'दृष्टि शुल्क')} ${esc(money.fee_label || '$0.00')}</p>
-        <p><b>${tr('Net', 'शुद्ध')} ${esc(money.net_label || '$0.00')}</b></p>
-        <p>${tr('Next payout', 'अगला भुगतान')} ${esc(nextWhen)} · ${esc(money.next_payout_label || '$0.00')}</p>
-        ${payoutSetupHtml(money)}</div>`;
+      main.innerHTML = `<h2>${tr('Earnings', 'कमाई')}</h2>
+        <div class="card" id="earnings"><h3>${tr('Lifetime summary', 'कुल सारांश')}</h3>
+          <p>${tr('Gross', 'कुल')} ${esc(money.gross_label || '$0.00')}</p>
+          <p>${tr('Drishti fee (5%)', 'दृष्टि शुल्क (5%)')} ${esc(money.fee_label || '$0.00')}</p>
+          <p><b>${tr('Net earned', 'शुद्ध कमाई')} ${esc(money.net_label || '$0.00')}</b></p></div>
+        <div class="card"><h3>${tr('Upcoming payout', 'आगामी भुगतान')}</h3>
+          <p>${tr('Unpaid balance', 'बाकी राशि')} <b>${esc(money.unpaid_label || money.net_label || '$0.00')}</b></p>
+          <p>${tr('Next payout', 'अगला भुगतान')} ${esc(nextWhen)} · <b>${esc(money.next_payout_label || '$0.00')}</b></p>
+          ${payoutSetupHtml(money)}</div>`;
     } else if (tab === 'settings') {
       main.innerHTML = `<h2>${tr('Settings', 'सेटिंग')}</h2>
         <form class="card" id="rateForm"><h3>${tr('Rate per minute', 'प्रति मिनट शुल्क')}</h3>
-          <input class="input" id="rateDollars" inputmode="decimal" value="${esc((Number(me.rate_cents) / 100).toFixed(2))}" aria-label="${tr('Rate per minute', 'प्रति मिनट शुल्क')}">
-          <p class="sub">$${(plans.low / 100).toFixed(2)}–$${(plans.high / 100).toFixed(2)}</p>
-          <button class="btn" type="submit">${tr('Save rate', 'शुल्क सहेजें')}</button></form>
+          <div class="field"><label class="lbl" for="rateDollars">${tr('USD per minute', 'USD प्रति मिनट')}</label>
+            <input class="input" id="rateDollars" inputmode="decimal" value="${esc((Number(me.rate_cents) / 100).toFixed(2))}" aria-label="${tr('Rate per minute', 'प्रति मिनट शुल्क')}"></div>
+          <p class="sub">${(plans.low / 100).toFixed(2)}–${(plans.high / 100).toFixed(2)}</p>
+          <button class="btn" id="saveRateBtn" type="submit">${tr('Save rate', 'शुल्क सहेजें')}</button></form>
         <div id="hoursMount"></div>
         <div class="card"><h3>${tr('Payout method', 'भुगतान तरीका')}</h3><p>${money.payout_method === 'paypal' ? 'PayPal' : 'Stripe'}</p>
           <button type="button" class="btn quiet" id="payoutChange">${tr('Change', 'बदलें')}</button>
@@ -1819,6 +2130,7 @@
           <button type="button" class="btn quiet" id="planYear">${tr('Yearly', 'वार्षिक')} ${esc(plans.year)}</button></div>`}
         <div class="card"><h3>${tr('Account', 'खाता')}</h3>
           <p class="legal"><a href="terms.html">${tr('Terms of Service', 'सेवा की शर्तें')}</a> · <a href="privacy.html">${tr('Privacy Policy', 'गोपनीयता नीति')}</a></p>
+          <button type="button" class="btn quiet" id="astroSignOut" style="margin-bottom:8px">${tr('Sign out', 'साइन आउट')}</button>
           <button type="button" class="danger" id="deleteAstro">${tr('Delete astrologer account', 'ज्योतिषी खाता हटाएँ')}</button>
           <p class="sub">${tr('Your public listing is removed as soon as you confirm.', 'पुष्टि करते ही आपकी सार्वजनिक प्रोफ़ाइल हट जाती है।')}</p></div>`;
       mountHours(me, token);
@@ -1829,13 +2141,15 @@
           showErr(new Error(tr('Enter a per-minute rate between $0.30 and $5.00, for example 1.50', 'प्रति मिनट दर $0.30 से $5.00 के बीच डालें, जैसे 1.50')));
           return;
         }
-        api('/api/connect/astro/rate', {rate_cents: Math.round(dollars * 100)}, token).then(() => {
+        withBusy($('#saveRateBtn'), () => api('/api/connect/astro/rate', {rate_cents: Math.round(dollars * 100)}, token).then(() => {
           if (window.toast) toast(tr('Rate saved', 'शुल्क सहेजा गया'));
           render();
-        }).catch(showErr);
+        }).catch(showErr));
       };
       const change = $('#payoutChange');
       if (change) change.onclick = openPayoutChooser;
+      const signOut = $('#astroSignOut');
+      if (signOut) signOut.onclick = signOutAstro;
       const deleteAstro = $('#deleteAstro');
       if (deleteAstro) deleteAstro.onclick = () => openAstroDelete(token);
       bindPaidButtons(token);
@@ -1853,11 +2167,13 @@
         <div id="incoming"></div>
         <div class="card"><h3>${tr("Today's earnings", 'आज की कमाई')}</h3><p><b>${esc(todayNet(money.sessions))}</b></p>
           <p>${tr('Next payout', 'अगला भुगतान')} ${esc(nextWhen)} · ${esc(money.next_payout_label || '$0.00')}</p>
-          ${payoutSetupHtml(money)}</div>`;
+          ${payoutSetupHtml(money)}</div>
+        <div class="card" id="astroTodayCard"></div>`;
       paintOnline(desk);
       const box = $('#astroOnline');
       if (box) box.onchange = e => api('/api/connect/astro/online', {online: !!e.target.checked}, token).then(view => paintOnline({online: view.online, in_session: false})).catch(err => { paintOnline(desk); showErr(err); });
       paintIncoming(desk.ringing || [], token);
+      loadAstroTodayCard($('#astroTodayCard'));
     }
     const pay = $('#astroStripe');
     if (pay) pay.onclick = () => {
@@ -1868,12 +2184,17 @@
     if (changePay && !$('#rateForm')) changePay.onclick = openPayoutChooser;
     const back = $('#switchUser');
     if (back) back.onclick = switchToUser;
-    $$('#astroApp nav button').forEach(b => b.onclick = () => {
-      sessionStorage.setItem('dr-astro-tab', b.dataset.tab);
+    $('#astroApp nav button').forEach(b => b.onclick = () => {
+      const nextTab = b.dataset.tab;
+      sessionStorage.setItem('dr-astro-tab', nextTab);
+      if (live && live.role === 'astrologer') {
+        if (nextTab === 'dash') restoreAstroCall();
+        else minimizeAstroCall();
+      }
       renderAstroMode(desk, money, me, token);
     });
-    if (desk.session && desk.session.status === 'active' && tab === 'dash') openAstroSession(desk.session, token);
-    else watchIncoming(token);
+    if (desk.session && desk.session.status === 'active' && tab === 'dash' && !astroCallMinimized) openAstroSession(desk.session, token);
+    else if (!(live && live.role === 'astrologer')) watchIncoming(token);
   }
   let userPoll = 0;
   function stopUserPoll() {
@@ -1907,12 +2228,16 @@
   async function paintBanner() {
     const slot = document.getElementById('astroModeSlot');
     if (!slot || !on()) return;
-    const token = sessionStorage.getItem('dr-astro-token') || '';
+    const token = getAstroToken();
     if (!token) { slot.hidden = true; slot.innerHTML = ''; stopUserPoll(); return; }
     let me;
     try { me = await api('/api/connect/astro/me', null, token); }
-    catch (e) { slot.hidden = true; return; }
-    sessionStorage.setItem('dr-astro-status', me.status || '');
+    catch (e) {
+      if (e && (e.status === 401 || e.code === 'unauthorized')) clearAstroAuth();
+      slot.hidden = true;
+      return;
+    }
+    setAstroFlag(ASTRO_STATUS_KEY, me.status || '');
     if (me.status !== 'approved') { slot.hidden = true; slot.innerHTML = ''; stopUserPoll(); return; }
     slot.hidden = false;
     slot.innerHTML = bannerHtml();
@@ -1923,9 +2248,9 @@
   async function renderPortal() {
     stopPortalPoll();
     const body = portalRoot(tr('Astrologer', 'ज्योतिषी'));
-    const token = sessionStorage.getItem('dr-astro-token') || '';
+    const token = getAstroToken();
     if (!on()) { body.innerHTML = `<p>${tr('This is not switched on yet.', 'यह अभी चालू नहीं है।')}</p>`; return; }
-    if (token && sessionStorage.getItem('dr-astro-must-change') === '1') {
+    if (token && getAstroFlag(ASTRO_MUST_CHANGE_KEY) === '1') {
       showPasswordChange(body, token);
       return;
     }
@@ -1970,25 +2295,38 @@
       };
       return;
     }
+    body.innerHTML = `<div class="card" aria-busy="true">${skelBlock(56)}${skelBlock(120)}${skelBlock(96)}</div>`;
     let desk = {online: false, in_session: false, session: null, ringing: []};
-    let money = {sessions: [], payouts: [], gross_label: '$0.00', fee_label: '$0.00', net_label: '$0.00', plan_status: 'none', renews_at: ''};
+    let money = {sessions: [], payouts: [], gross_label: '$0.00', fee_label: '$0.00', net_label: '$0.00', unpaid_label: '$0.00', plan_status: 'none', renews_at: ''};
     let me = {status: ''};
     try {
-      desk = await api('/api/connect/astro/live', null, token);
-      money = await api('/api/connect/astro/earnings', null, token);
-      me = await api('/api/connect/astro/me', null, token);
+      const results = await Promise.all([
+        api('/api/connect/astro/live', null, token),
+        api('/api/connect/astro/earnings', null, token),
+        api('/api/connect/astro/me', null, token),
+      ]);
+      desk = results[0];
+      money = results[1];
+      me = results[2];
     } catch (e) {
       if (e && e.code === 'must_change') {
-        sessionStorage.setItem('dr-astro-must-change', '1');
+        setAstroFlag(ASTRO_MUST_CHANGE_KEY, '1');
         render();
         return;
       }
-      sessionStorage.removeItem('dr-astro-token');
-      sessionStorage.removeItem('dr-astro-must-change');
-      render();
+      if (e && (e.status === 401 || e.code === 'unauthorized')) {
+        clearAstroAuth();
+        render();
+        return;
+      }
+      body.innerHTML = `<div class="card" id="portalRetryCard"><h3>${tr('Connection issue', 'कनेक्शन समस्या')}</h3>
+        <p class="sub">${tr('Could not load your astrologer portal right now. You are still signed in.', 'आपका ज्योतिषी पोर्टल अभी लोड नहीं हो सका। आप अभी भी साइन इन हैं।')}</p>
+        <button type="button" class="btn block" id="portalRetry">${tr('Retry', 'फिर कोशिश करें')}</button></div>`;
+      const retry = $('#portalRetry');
+      if (retry) retry.onclick = () => renderPortal();
       return;
     }
-    sessionStorage.setItem('dr-astro-status', me.status || '');
+    setAstroFlag(ASTRO_STATUS_KEY, me.status || '');
     if (nativeShell() && listingInactive(money)) {
       showInactiveAstro(body, me, money);
       return;
@@ -2209,9 +2547,8 @@
     });
   }
   function rememberAstro(got) {
-    sessionStorage.setItem('dr-astro-token', got.token);
-    if (got.must_change) sessionStorage.setItem('dr-astro-must-change', '1');
-    else sessionStorage.removeItem('dr-astro-must-change');
+    setAstroToken(got.token);
+    setAstroFlag(ASTRO_MUST_CHANGE_KEY, got.must_change ? '1' : '');
   }
   function showSignInErr(err) {
     if (err && (err.code === 'unauthorized' || err.message === 'unauthorized')) {
@@ -2234,7 +2571,7 @@
       }
       try {
         await api('/api/connect/astro/password', {password: password}, token);
-        sessionStorage.removeItem('dr-astro-must-change');
+        setAstroFlag(ASTRO_MUST_CHANGE_KEY, '');
         render();
       } catch (err) { showErr(err); }
     };
@@ -2368,17 +2705,15 @@
     if (cancel) cancel.onclick = () => { if (window.closeSheet) closeSheet(); };
     if (go) go.onclick = () => {
       api('/api/connect/astro/delete', {}, token).then(() => {
-        sessionStorage.removeItem('dr-astro-token');
-        sessionStorage.removeItem('dr-astro-status');
-        sessionStorage.removeItem('dr-astro-must-change');
+        clearAstroAuth();
         if (window.closeSheet) closeSheet();
         if (window.toast) toast(tr('Astrologer account deleted', 'ज्योतिषी खाता हट गया'));
         switchToUser();
       }).catch(showErr);
     };
   }
-  window.DrishtiConnect = {openAstrologer: openAstrologer, takeover: takeover, offer: offer, list: list, stop: stop, paintBanner: paintBanner, paintWallet: paintWallet, switchToAstro: switchToAstro, openDelete: openDelete};
-  if (store.get('app-mode') === 'astro' && sessionStorage.getItem('dr-astro-token') && location.hash !== '#astro' && location.hash !== '#admin') {
+  window.DrishtiConnect = {openAstrologer: openAstrologer, takeover: takeover, offer: offer, list: list, stop: stop, paintBanner: paintBanner, paintWallet: paintWallet, switchToAstro: switchToAstro, openDelete: openDelete, minimizeUserCall: minimizeUserCall, restoreUserCall: restoreUserCall};
+  if (store.get('app-mode') === 'astro' && getAstroToken() && location.hash !== '#astro' && location.hash !== '#admin') {
     location.hash = '#astro';
   }
   window.addEventListener('hashchange', () => {
