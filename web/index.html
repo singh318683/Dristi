@@ -207,6 +207,8 @@ body.astro-mode{--primary:#4B4789;--on-primary:#fff;--primary-tint:#EEEAF8;--on-
 .astro-call-dock{position:fixed;top:0;left:0;right:0;bottom:calc(var(--nav-h) + env(safe-area-inset-bottom));z-index:35;background:var(--bg);overflow:auto;padding:12px 16px 24px}
 .astro-call-dock .astro-call-in{max-width:560px;margin:0 auto}
 .astro-call-dock[hidden]{display:none}
+.user-call-dock{z-index:55}
+.user-call-dock[hidden]{display:none}
 .return-call-bar{position:fixed;left:12px;right:12px;bottom:calc(var(--nav-h) + env(safe-area-inset-bottom) + 10px);z-index:45;max-width:536px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--primary);color:var(--on-primary);padding:10px 14px;border-radius:14px;box-shadow:var(--shadow);font-size:14px;font-weight:600}
 .return-call-bar .btn{background:var(--surface);color:var(--ink);min-height:36px;padding:6px 12px;font-size:13px;flex:none}
 .return-call-bar[hidden]{display:none}
@@ -899,13 +901,13 @@ window.GITA_VERSES = window.__GITA_INJECTED__ || null;
     arm(!!auto);
   };
   // Every full load shows the splash. In-app tab changes do not reload, so they leave it dismissed.
-  try { window.openGitaSplash(window.gitaVerseForToday(), true); } catch (e) {}
+  try { if (!/^#astro\b/i.test(location.hash || '')) window.openGitaSplash(window.gitaVerseForToday(), true); } catch (e) {}
 })();
 </script>
 <div id="root"></div>
 <div id="sheet" class="sheet-bg" hidden></div>
 <div id="toast" class="toast" role="status" hidden></div>
-<script src="birthpicker.js?v=drishti-v64"></script>
+<script src="birthpicker.js?v=drishti-v65"></script>
 <script>
 'use strict';
 // ------------------------------------------------------------------ config
@@ -1025,9 +1027,8 @@ function render() {
   document.documentElement.lang = S.lang;
   document.body.classList.remove('astro-mode');
   if (window.DrishtiConnect && DrishtiConnect.takeover()) return;
-  const sh = document.getElementById('sheet');
-  const keepLive = sh && sh.classList.contains('connect-live') && (!sh.hidden || document.body.classList.contains('call-minimized'));
-  if (!keepLive) closeSheet();
+  const keepLive = !!(document.getElementById('userCallDock'));
+  closeSheet(keepLive ? {skipRate: true} : undefined);
   const splash = document.getElementById('gita-splash');
   if (splash && !splash.hidden && window.__gitaShown && splash.dataset.lang !== S.lang && window.__fillGitaSplash) window.__fillGitaSplash(splash, window.__gitaShown);
   const root = $('#root');
@@ -1040,12 +1041,11 @@ function render() {
   $$('nav.bottom button').forEach(b => b.onclick = () => go(b.dataset.t));
 }
 function go(tab) {
-  const sh = $('#sheet');
-  if (sh && sh.classList.contains('connect-live') && (!sh.hidden || document.body.classList.contains('call-minimized'))) {
-    if (window.DrishtiConnect && DrishtiConnect.minimizeUserCall) DrishtiConnect.minimizeUserCall();
-  } else {
-    closeSheet();
+  const uDock = document.getElementById('userCallDock');
+  if (uDock && !uDock.hidden && window.DrishtiConnect && DrishtiConnect.minimizeUserCall) {
+    DrishtiConnect.minimizeUserCall();
   }
+  closeSheet();
   S.tab = tab; render(); window.scrollTo(0, 0);
 }
 function nav() {
@@ -1099,7 +1099,10 @@ function closeSheet(opts) {
   const wasAnswer = !!(sh && !sh.hidden && sh.classList.contains('answer-read'));
   if (wasLive && window.DrishtiConnect && DrishtiConnect.stop) DrishtiConnect.stop();
   if (sh) { sh.hidden = true; sh.innerHTML = ''; sh.classList.remove('as-bottom', 'answer-read', 'connect-offer', 'connect-live'); }
-  document.body.classList.remove('sheet-lock', 'answer-open', 'connect-open');
+  const uDock = document.getElementById('userCallDock');
+  const userDockOpen = !!(uDock && !uDock.hidden);
+  document.body.classList.remove('answer-open');
+  if (!userDockOpen) document.body.classList.remove('sheet-lock', 'connect-open');
   answerRead = null;
   if (wasAnswer && !(opts && opts.skipRate)) {
     const v = rateState();
@@ -1109,7 +1112,7 @@ function closeSheet(opts) {
   if (!(opts && opts.skipRate)) setTimeout(maybeShowRate, 0);
   const root = document.getElementById('root');
   const splash = document.getElementById('gita-splash');
-  if (root && !(splash && !splash.hidden)) root.removeAttribute('aria-hidden');
+  if (root && !(splash && !splash.hidden) && !userDockOpen) root.removeAttribute('aria-hidden');
   document.removeEventListener('keydown', escClose);
   const back = sheetReturn;
   sheetReturn = null;
@@ -2068,18 +2071,25 @@ async function openMyChart(p) {
     if ($('#sheet') && !$('#sheet').hidden) openDetail(tr('My chart', 'मेरी कुंडली'), `<p>${esc(e.message)}</p>`);
   }
 }
-function clock(iso) { try { return new Date(iso).toLocaleTimeString(loc(), {hour: 'numeric', minute: '2-digit'}); } catch { return iso || ''; } }
+function clock(iso, tz) {
+  try {
+    const opts = {hour: 'numeric', minute: '2-digit'};
+    if (tz) opts.timeZone = tz;
+    return new Date(iso).toLocaleTimeString(loc(), opts);
+  } catch { return iso || ''; }
+}
 function panchangHtml(g, p) {
   const lang = hi() ? 'hi' : 'en';
+  const tz = (g && g.tz) || (p && p.place && p.place.tz) || '';
   const row = (a, b) => `<div class="item"><div class="hd">${esc(a)}</div><p>${esc(b)}</p></div>`;
   return row(tr('Place', 'स्थान'), p.place.name.split(',')[0]) +
     row(tr('Vaar', 'वार'), g.vaar[lang]) +
-    row(tr('Sunrise / sunset', 'सूर्योदय / सूर्यास्त'), `${clock(g.sunrise)} – ${clock(g.sunset)}`) +
-    row(tr('Tithi', 'तिथि'), `${g.tithi[lang]} · ${tr('until', 'तक')} ${clock(g.tithi.end)}`) +
-    row(tr('Nakshatra', 'नक्षत्र'), `${g.nakshatra[lang]} ${tr('pada', 'पाद')} ${g.nakshatra.pada} · ${tr('until', 'तक')} ${clock(g.nakshatra.end)}`) +
-    row(tr('Yoga', 'योग'), `${g.yoga[lang]} · ${tr('until', 'तक')} ${clock(g.yoga.end)}`) +
-    row(tr('Karana', 'करण'), `${g.karana[lang]} · ${tr('until', 'तक')} ${clock(g.karana.end)}`) +
-    row(tr('Rahu kaal', 'राहु काल'), `${clock(g.rahu_kaal.start)} – ${clock(g.rahu_kaal.end)}`) +
+    row(tr('Sunrise / sunset', 'सूर्योदय / सूर्यास्त'), `${clock(g.sunrise, tz)} – ${clock(g.sunset, tz)}`) +
+    row(tr('Tithi', 'तिथि'), `${g.tithi[lang]} · ${tr('until', 'तक')} ${clock(g.tithi.end, tz)}`) +
+    row(tr('Nakshatra', 'नक्षत्र'), `${g.nakshatra[lang]} ${tr('pada', 'पाद')} ${g.nakshatra.pada} · ${tr('until', 'तक')} ${clock(g.nakshatra.end, tz)}`) +
+    row(tr('Yoga', 'योग'), `${g.yoga[lang]} · ${tr('until', 'तक')} ${clock(g.yoga.end, tz)}`) +
+    row(tr('Karana', 'करण'), `${g.karana[lang]} · ${tr('until', 'तक')} ${clock(g.karana.end, tz)}`) +
+    row(tr('Rahu kaal', 'राहु काल'), `${clock(g.rahu_kaal.start, tz)} – ${clock(g.rahu_kaal.end, tz)}`) +
     `<p class="small muted">${esc(g.tz)} · ${tr('Free, from the Swiss Ephemeris.', 'मुफ़्त, स्विस एफेमेरिस से।')}</p>`;
 }
 function manglikChip(d) {
@@ -3301,7 +3311,7 @@ window.shareGitaCard = () => shareCard('gita');
   maybeShowRate();
 })();
 </script>
-<script src="hours-editor.js?v=drishti-v64"></script>
-<script src="connect.js?v=drishti-v64"></script>
+<script src="hours-editor.js?v=drishti-v65"></script>
+<script src="connect.js?v=drishti-v65"></script>
 </body>
 </html>

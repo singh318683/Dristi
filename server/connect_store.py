@@ -2042,10 +2042,14 @@ def earnings(astrologer_id: str) -> dict:
 
 
 def _payout_monday(moment: datetime) -> datetime:
-    day = moment.astimezone(timezone.utc).date()
+    utc = moment.astimezone(timezone.utc)
+    day = utc.date()
     offset = (7 - day.weekday()) % 7
     monday = day + timedelta(days=offset)
-    return datetime(monday.year, monday.month, monday.day, 12, 0, 0, tzinfo=timezone.utc)
+    target = datetime(monday.year, monday.month, monday.day, 12, 0, 0, tzinfo=timezone.utc)
+    if utc >= target:
+        target += timedelta(days=7)
+    return target
 
 
 def _next_payout(sessions: list[dict]) -> dict:
