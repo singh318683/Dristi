@@ -17,9 +17,11 @@ def test_next_payout_groups_multiple_same_week_sessions_by_monday(monkeypatch):
     # Monday Dec 21, 2026: three sessions seconds/microseconds apart all become available Mon Dec 28, 2026.
     monkeypatch.setattr(store, "now", lambda: datetime(2026, 12, 21, 18, 0, 0, tzinfo=timezone.utc))
     sessions = [
-        {"astro_cents": 314, "paid": False, "available_at": "2026-12-28T10:15:01.111111+00:00"},
-        {"astro_cents": 2850, "paid": False, "available_at": "2026-12-28T14:22:09.222222+00:00"},
-        {"astro_cents": 357, "paid": False, "available_at": "2026-12-28T16:40:55.333333+00:00"},
+        {"astro_cents": 314, "paid": False, "available_at": "2026-12-27T14:15:01.111111+00:00"},
+        {"astro_cents": 2850, "paid": False, "available_at": "2026-12-28T09:22:09.222222+00:00"},
+        {"astro_cents": 357, "paid": False, "available_at": "2026-12-28T11:40:55.333333+00:00"},
+        # A session clearing Monday afternoon (after 12:00 UTC) pays the following Monday Jan 4.
+        {"astro_cents": 400, "paid": False, "available_at": "2026-12-28T14:22:09.000000+00:00"},
         # A later-week session (available Wed Dec 30 -> paid Mon Jan 4) should NOT be lumped into Dec 28.
         {"astro_cents": 500, "paid": False, "available_at": "2026-12-30T09:00:00.000000+00:00"},
         # An already-paid session should be excluded.
@@ -293,3 +295,270 @@ def test_pay_now_stripe_uses_unique_idempotency_key(tmp_path, monkeypatch):
 def test_admin_frontend_has_pay_now_button():
     js = open(os.path.join(ROOT, "web", "connect.js"), encoding="utf-8").read()
     assert "data-paynow" in js and "payout-now" in js and "window.confirm(" in js
+
+
+def test_payout_monday_afternoon_advances_to_next_monday(monkeypatch):
+    # Monday morning before 12:00 UTC -> same Monday 12:00 UTC
+    assert store._payout_monday(datetime(2026, 12, 21, 11, 59, 0, tzinfo=timezone.utc)) == datetime(
+        2026, 12, 21, 12, 0, 0, tzinfo=timezone.utc
+    )
+    # Monday at 12:00 UTC exact -> already passed/running, advance to next Monday
+    assert store._payout_monday(datetime(2026, 12, 21, 12, 0, 0, tzinfo=timezone.utc)) == datetime(
+        2026, 12, 28, 12, 0, 0, tzinfo=timezone.utc
+    )
+    # Monday afternoon 17:00 UTC (12:00 PM EST) -> next Monday Dec 28 12:00 UTC
+    assert store._payout_monday(datetime(2026, 12, 21, 17, 0, 0, tzinfo=timezone.utc)) == datetime(
+        2026, 12, 28, 12, 0, 0, tzinfo=timezone.utc
+    )
+    # And _next_payout on Monday afternoon with past-due unpaid sessions targets Dec 28, not Dec 21
+    monkeypatch.setattr(store, "now", lambda: datetime(2026, 12, 21, 17, 8, 0, tzinfo=timezone.utc))
+    out = store._next_payout([{"astro_cents": 5130, "paid": False, "available_at": "2026-12-19T10:00:00+00:00"}])
+    assert out["next_payout_at"] == "2026-12-28T12:00:00+00:00"
+    assert out["next_payout_cents"] == 5130
+    assert out["next_payout_label"] == "$51.30"
+
+
+def test_connect_js_dom_smoke_render_astro_and_open_session():
+    script = r'''
+const fs = require('fs');
+const path = require('path');
+
+class ClassList {
+  constructor() { this.set = new Set(); }
+  add(...xs) { xs.forEach(x => this.set.add(x)); }
+  remove(...xs) { xs.forEach(x => this.set.delete(x)); }
+  toggle(x, force) {
+    if (force === undefined) { if (this.set.has(x)) this.set.delete(x); else this.set.add(x); return this.set.has(x); }
+    if (force) this.set.add(x); else this.set.delete(x);
+    return !!force;
+  }
+  contains(x) { return this.set.has(x); }
+}
+
+class El {
+  constructor(tag) {
+    this.tagName = String(tag || 'DIV').toUpperCase();
+    this.id = '';
+    this.className = '';
+    this.classList = new ClassList();
+    this.children = [];
+    this.parentNode = null;
+    this.dataset = {};
+    this.attrs = {};
+    this.hidden = false;
+    this.value = '';
+    this.checked = false;
+    this.disabled = false;
+    this._html = '';
+    this.textContent = '';
+    this.onclick = null;
+    this.onsubmit = null;
+    this.onchange = null;
+    this.listeners = {};
+  }
+  get isConnected() {
+    let cur = this;
+    while (cur) { if (cur === document.body) return true; cur = cur.parentNode; }
+    return false;
+  }
+  appendChild(child) {
+    if (child.parentNode) child.remove();
+    child.parentNode = this;
+    this.children.push(child);
+    return child;
+  }
+  remove() {
+    if (!this.parentNode) return;
+    const i = this.parentNode.children.indexOf(this);
+    if (i >= 0) this.parentNode.children.splice(i, 1);
+    this.parentNode = null;
+  }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return this.attrs[k] || null; }
+  removeAttribute(k) { delete this.attrs[k]; }
+  addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); }
+  removeEventListener(ev, fn) { if (this.listeners[ev]) this.listeners[ev] = this.listeners[ev].filter(f => f !== fn); }
+  focus() {}
+  set innerHTML(val) {
+    this._html = String(val || '');
+    this.children = [];
+    const navMatch = this._html.match(/<nav[^>]*>([\s\S]*?)<\/nav>/i);
+    if (navMatch) {
+      const nav = new El('nav');
+      const btnRe = /<button([^>]*)>([\s\S]*?)<\/button>/gi;
+      let m;
+      while ((m = btnRe.exec(navMatch[1])) !== null) {
+        const b = new El('button');
+        const at = m[1].match(/data-tab="([^"]+)"/);
+        if (at) b.dataset.tab = at[1];
+        const idm = m[1].match(/id="([^"]+)"/);
+        if (idm) b.id = idm[1];
+        nav.appendChild(b);
+      }
+      this.appendChild(nav);
+    }
+    const idRe = /<([a-z0-9]+)[^>]*\bid="([^"]+)"[^>]*>/gi;
+    const seen = new Set();
+    let im;
+    while ((im = idRe.exec(this._html)) !== null) {
+      if (seen.has(im[2])) continue;
+      seen.add(im[2]);
+      const child = new El(im[1]);
+      child.id = im[2];
+      this.appendChild(child);
+    }
+  }
+  get innerHTML() { return this._html; }
+  _walk(out) {
+    for (const c of this.children) { out.push(c); c._walk(out); }
+  }
+  _matches(sel) {
+    if (sel.startsWith('#')) return this.id === sel.slice(1);
+    return this.tagName.toLowerCase() === sel.toLowerCase();
+  }
+  querySelectorAll(sel) {
+    const all = [];
+    this._walk(all);
+    const parts = sel.trim().split(/\s+/);
+    if (parts.length === 1) return all.filter(n => n._matches(parts[0]));
+    if (sel === '#astroApp nav button') {
+      const app = all.find(n => n.id === 'astroApp') || (this.id === 'astroApp' ? this : null);
+      if (!app) return [];
+      const nav = all.find(n => n.tagName === 'NAV');
+      return nav ? nav.children.filter(c => c.tagName === 'BUTTON') : [];
+    }
+    return all.filter(n => n._matches(parts[parts.length - 1]));
+  }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+}
+
+const body = new El('body');
+const root = new El('div'); root.id = 'root'; body.appendChild(root);
+const sheet = new El('div'); sheet.id = 'sheet'; sheet.hidden = true; body.appendChild(sheet);
+
+const docListeners = {};
+global.document = {
+  body,
+  title: 'Drishti',
+  visibilityState: 'visible',
+  createElement: tag => new El(tag),
+  createDocumentFragment: () => new El('frag'),
+  getElementById: id => {
+    const all = [body]; body._walk(all);
+    return all.find(n => n.id === id) || null;
+  },
+  querySelector: sel => body.querySelector(sel),
+  querySelectorAll: sel => body.querySelectorAll(sel),
+  addEventListener: (ev, fn) => { (docListeners[ev] ||= []).push(fn); },
+  removeEventListener: (ev, fn) => { if (docListeners[ev]) docListeners[ev] = docListeners[ev].filter(f => f !== fn); },
+};
+
+const mkStorage = () => {
+  const m = new Map();
+  return {
+    getItem: k => (m.has(k) ? m.get(k) : null),
+    setItem: (k, v) => m.set(k, String(v)),
+    removeItem: k => m.delete(k),
+  };
+};
+global.localStorage = mkStorage();
+global.sessionStorage = mkStorage();
+global.location = { hash: '#astro', search: '', origin: 'https://drishti.ikshana-solutions.com', href: 'https://drishti.ikshana-solutions.com/#astro' };
+global.history = { replaceState: () => {} };
+global.navigator = { userAgent: 'node-test' };
+global.window = global;
+global.addEventListener = () => {};
+global.removeEventListener = () => {};
+global.scrollTo = () => {};
+global.document.head = new El('head');
+global.API = '';
+global.DEVICE = 'dev-smoke';
+global.S = { lang: 'en', style: 'north', status: { astrologer_connect: true, plans: { provider_monthly_cents: 999, provider_yearly_cents: 9900, provider_trial_days: 90, rate_min_cents: 30, rate_max_cents: 500 } } };
+global.store = { get: (k, d) => d, set: () => {} };
+global.render = () => {};
+global.closeSheet = () => { sheet.hidden = true; };
+global.toast = () => {};
+global.$ = s => document.querySelector(s);
+global.$$ = s => document.querySelectorAll(s);
+global.setInterval = () => 1;
+global.clearInterval = () => {};
+
+const activeSession = {
+  id: 'sess-live-1',
+  status: 'active',
+  mode: 'chat',
+  seeker_name: 'Neetu',
+  question: 'Career outlook?',
+  cost_label: '$3.00',
+  fee_label: '$0.15',
+  net_label: '$2.85',
+  started_at: new Date().toISOString(),
+  chart: { date: '1990-01-01', time: '09:00', place: { name: 'New Delhi, India', lat: 28.6139, lon: 77.2090, tz: 'Asia/Kolkata' } },
+};
+
+localStorage.setItem('dr-astro-token', 'tok-smoke');
+localStorage.setItem('dr-astro-status', 'approved');
+
+global.fetch = async (url) => {
+  const ok = data => ({ ok: true, status: 200, text: async () => JSON.stringify(data), json: async () => data });
+  if (String(url).includes('/api/connect/astro/live')) {
+    return ok({ online: true, in_session: true, session: activeSession, ringing: [] });
+  }
+  if (String(url).includes('/api/connect/astro/earnings')) {
+    return ok({
+      gross_label: '$15.00', fee_label: '$0.75', net_label: '$14.25', unpaid_label: '$14.25',
+      next_payout_at: '2026-12-28T12:00:00+00:00', next_payout_label: '$14.25',
+      plan_status: 'trialing', renews_at: '2027-03-20T00:00:00+00:00',
+      sessions: [{ id: 's1', mode: 'call', paid: false, ended_at: '2026-12-21T16:00:00+00:00', gross_cents: 1500, platform_cents: 75, astro_cents: 1425 }],
+      payouts: [],
+    });
+  }
+  if (String(url).includes('/api/connect/astro/me')) {
+    return ok({ name: 'Sheela', status: 'approved', online: true, rate_cents: 300, hours: {} });
+  }
+  if (String(url).includes('/api/panchang')) {
+    return ok({ tithi: { en: 'Shukla' }, nakshatra: { en: 'Rohini' }, tz: 'Asia/Kolkata' });
+  }
+  if (String(url).includes('/api/horoscope')) {
+    return ok({ transits: {} });
+  }
+  return ok({});
+};
+
+const code = fs.readFileSync(path.join(process.cwd(), 'web', 'connect.js'), 'utf8');
+eval(code);
+
+(async () => {
+  const took = window.DrishtiConnect.takeover();
+  if (!took) throw new Error('takeover() did not engage for #astro');
+  for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r));
+
+  const navBtns = document.querySelectorAll('#astroApp nav button');
+  if (navBtns.length !== 4) throw new Error('Expected 4 astro nav buttons, got ' + navBtns.length);
+  for (const b of navBtns) {
+    if (typeof b.onclick !== 'function') throw new Error('Missing onclick on astro nav button ' + b.dataset.tab);
+  }
+  const dock = document.getElementById('astroCallDock');
+  if (!dock || !dock.isConnected) throw new Error('#astroCallDock was removed or not mounted after openAstroSession');
+
+  const sessBtn = navBtns.find(b => b.dataset.tab === 'sessions');
+  sessBtn.onclick();
+  const mainEl = document.getElementById('portalBody');
+  if (!mainEl || !mainEl.innerHTML.includes('$15.00') || !mainEl.innerHTML.includes('$0.75') || !mainEl.innerHTML.includes('$14.25')) {
+    throw new Error('Sessions tab missing $ currency symbols: ' + (mainEl && mainEl.innerHTML));
+  }
+
+  const navBtns2 = document.querySelectorAll('#astroApp nav button');
+  const setBtn = navBtns2.find(b => b.dataset.tab === 'settings');
+  setBtn.onclick();
+  const mainEl2 = document.getElementById('portalBody');
+  if (!mainEl2 || !mainEl2.innerHTML.includes('$0.30–$5.00')) {
+    throw new Error('Settings tab missing $ rate range: ' + (mainEl2 && mainEl2.innerHTML));
+  }
+
+  console.log('DOM_SMOKE_OK');
+})().catch(e => { console.error(e); process.exit(1); });
+'''
+    res = subprocess.run(["node", "-e", script], cwd=ROOT, capture_output=True, text=True, timeout=15)
+    assert res.returncode == 0, f"Node DOM smoke failed:\nSTDOUT: {res.stdout}\nSTDERR: {res.stderr}"
+    assert "DOM_SMOKE_OK" in res.stdout

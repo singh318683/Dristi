@@ -2,6 +2,7 @@
 (function () {
   'use strict';
   const $ = (s, root) => (root || document).querySelector(s);
+  const $$ = (s, root) => (root || document).querySelectorAll(s);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const tr = (en, hi) => (typeof S !== 'undefined' && S.lang === 'hi') ? hi : en;
   let timer = 0;
@@ -146,11 +147,22 @@
     }
     const dock = document.getElementById('astroCallDock');
     if (dock) dock.remove();
+    const uDock = document.getElementById('userCallDock');
+    if (uDock) uDock.remove();
     const bar = document.getElementById('returnCallBar');
     if (bar) bar.remove();
     const overlay = document.getElementById('kundliOverlay');
-    if (overlay) overlay.remove();
+    if (overlay) {
+      if (overlay._onEsc) document.removeEventListener('keydown', overlay._onEsc);
+      overlay.remove();
+    }
     document.body.classList.remove('call-minimized');
+    const sh = document.getElementById('sheet');
+    if (!sh || sh.hidden) {
+      document.body.classList.remove('sheet-lock', 'connect-open');
+      const root = document.getElementById('root');
+      if (root) root.removeAttribute('aria-hidden');
+    }
     astroCallMinimized = false;
     live = null;
     beating = false;
@@ -735,20 +747,41 @@
     const btn = document.getElementById('returnCallBtn');
     if (btn) btn.onclick = () => { if (onReturn) onReturn(); };
   }
-  function minimizeUserCall() {
-    const sh = document.getElementById('sheet');
-    if (!sh || !sh.classList.contains('connect-live')) return;
-    sh.hidden = true;
-    document.body.classList.remove('sheet-lock', 'connect-open');
-    document.body.classList.add('call-minimized');
+  function mountUserCallDock(html) {
+    if (window.closeSheet) closeSheet({skipRate: true});
+    let dock = document.getElementById('userCallDock');
+    if (!dock) {
+      dock = document.createElement('div');
+      dock.id = 'userCallDock';
+      dock.className = 'sheet-bg as-bottom connect-offer connect-live user-call-dock';
+      document.body.appendChild(dock);
+    }
+    dock.innerHTML = html;
+    dock.hidden = false;
+    document.body.classList.add('sheet-lock', 'connect-open');
+    document.body.classList.remove('call-minimized');
     const root = document.getElementById('root');
-    if (root) root.removeAttribute('aria-hidden');
+    if (root) root.setAttribute('aria-hidden', 'true');
+    updateReturnBar(false);
+    return dock;
+  }
+  function minimizeUserCall() {
+    const dock = document.getElementById('userCallDock');
+    if (!dock || !live || live.role === 'astrologer') return;
+    dock.hidden = true;
+    const sh = document.getElementById('sheet');
+    if (!sh || sh.hidden) {
+      document.body.classList.remove('sheet-lock', 'connect-open');
+      const root = document.getElementById('root');
+      if (root) root.removeAttribute('aria-hidden');
+    }
+    document.body.classList.add('call-minimized');
     updateReturnBar(true, restoreUserCall);
   }
   function restoreUserCall() {
-    const sh = document.getElementById('sheet');
-    if (!sh || !sh.classList.contains('connect-live')) { updateReturnBar(false); return; }
-    sh.hidden = false;
+    const dock = document.getElementById('userCallDock');
+    if (!dock || !live || live.role === 'astrologer') { updateReturnBar(false); return; }
+    dock.hidden = false;
     document.body.classList.add('sheet-lock', 'connect-open');
     document.body.classList.remove('call-minimized');
     const root = document.getElementById('root');
@@ -919,10 +952,11 @@
       return;
     }
     watch(session);
-    sheet(`<div class="sheet connect-live" role="dialog" aria-modal="true" aria-label="${esc(session.astrologer_name)}">
+    const dock = mountUserCallDock(`<div class="sheet connect-live" role="dialog" aria-modal="true" aria-label="${esc(session.astrologer_name)}">
       <div class="connect-head">
         <div class="connect-av" aria-hidden="true">${esc((session.astrologer_name || '?').slice(0, 1))}</div>
         <div class="grow"><b>${esc(session.astrologer_name)}</b><span class="connect-meter"><span id="connectClock">00:00</span> · <span id="connectCost">${esc(session.cost_label)}</span></span></div>
+        <button type="button" class="btn quiet" id="userMinimize" style="min-height:36px;padding:6px 10px;font-size:13px">${tr('Minimize', 'छोटा करें')}</button>
         <button type="button" class="btn quiet" id="connectEnd">${tr('End', 'समाप्त')}</button>
       </div>
       <div class="connect-log" id="connectLog"></div>
@@ -930,11 +964,13 @@
         <button type="submit" class="btn" id="connectSend">${tr('Send', 'भेजें')}</button></form>
       <button type="button" class="btn quiet" id="connectReport">${tr('Report', 'रिपोर्ट')}</button>
       <button type="button" class="btn quiet" id="connectBlock">${tr('Block', 'ब्लॉक')}</button>
-    </div>`, {live: true});
-    $('#connectEnd').onclick = () => finish().catch(showErr);
-    $('#connectForm').onsubmit = e => { e.preventDefault(); send().catch(showErr); };
-    $('#connectReport').onclick = () => openReport(session, null);
-    $('#connectBlock').onclick = () => block(session).catch(showErr);
+    </div>`);
+    const minChat = $('#userMinimize', dock);
+    if (minChat) minChat.onclick = minimizeUserCall;
+    $('#connectEnd', dock).onclick = () => finish().catch(showErr);
+    $('#connectForm', dock).onsubmit = e => { e.preventDefault(); send().catch(showErr); };
+    $('#connectReport', dock).onclick = () => openReport(session, null);
+    $('#connectBlock', dock).onclick = () => block(session).catch(showErr);
     paintClock();
     showMessages([]);
   }
@@ -1339,7 +1375,7 @@
   }
   async function openCall(session) {
     watch(session);
-    sheet(`<div class="sheet connect-live" role="dialog" aria-modal="true" aria-label="${esc(session.astrologer_name)}">
+    const dock = mountUserCallDock(`<div class="sheet connect-live" role="dialog" aria-modal="true" aria-label="${esc(session.astrologer_name)}">
       <div class="call-screen">
         <div class="connect-av" aria-hidden="true">${esc((session.astrologer_name || '?').slice(0, 1))}</div>
         <b>${esc(session.astrologer_name)}</b>
@@ -1349,6 +1385,7 @@
         <div class="call-controls">
           <button type="button" class="btn quiet" id="connectMute" aria-pressed="false">${tr('Mute', 'म्यूट')}</button>
           <button type="button" class="btn quiet" id="connectSpeaker" aria-pressed="false">${tr('Speaker', 'स्पीकर')}</button>
+          <button type="button" class="btn quiet" id="userMinimize">${tr('Minimize', 'छोटा करें')}</button>
           <button type="button" class="btn" id="connectEnd">${tr('End', 'समाप्त')}</button>
         </div>
         <div class="call-controls">
@@ -1356,13 +1393,15 @@
           <button type="button" class="btn quiet" id="connectBlock">${tr('Block', 'ब्लॉक')}</button>
         </div>
       </div>
-    </div>`, {live: true});
-    $('#connectEnd').onclick = () => finish().catch(showErr);
-    bindMute($('#connectMute'));
-    bindSpeaker($('#connectSpeaker'));
-    const reportCall = $('#connectReport');
+    </div>`);
+    const minCall = $('#userMinimize', dock);
+    if (minCall) minCall.onclick = minimizeUserCall;
+    $('#connectEnd', dock).onclick = () => finish().catch(showErr);
+    bindMute($('#connectMute', dock));
+    bindSpeaker($('#connectSpeaker', dock));
+    const reportCall = $('#connectReport', dock);
     if (reportCall) reportCall.onclick = () => openReport(session, null);
-    const blockCall = $('#connectBlock');
+    const blockCall = $('#connectBlock', dock);
     if (blockCall) blockCall.onclick = () => block(session).catch(showErr);
     paintClock();
     if (session.status === 'active') joinVoice();
@@ -1872,7 +1911,22 @@
       </div>
       <div class="kundli-drawer-body" id="kundliDrawerBody">${skelBlock(240)}${skelBlock(80)}</div>
     </div>`;
-    const closeOverlay = () => { overlay.hidden = true; };
+    if (overlay._onEsc) document.removeEventListener('keydown', overlay._onEsc);
+    const closeOverlay = () => {
+      overlay.hidden = true;
+      if (overlay._onEsc) {
+        document.removeEventListener('keydown', overlay._onEsc);
+        overlay._onEsc = null;
+      }
+    };
+    const onEsc = e => {
+      if (e.key === 'Escape' && !overlay.hidden) {
+        e.preventDefault();
+        closeOverlay();
+      }
+    };
+    overlay._onEsc = onEsc;
+    document.addEventListener('keydown', onEsc);
     overlay.onclick = e => { if (e.target === overlay) closeOverlay(); };
     const closeBtn = $('#kundliClose', overlay);
     if (closeBtn) closeBtn.onclick = closeOverlay;
@@ -1929,11 +1983,13 @@
       return;
     }
     stopPortalPoll();
+    watch(session, 'astrologer', token);
     const who = seekerLabel(session);
     const asked = (session.question || '').trim() || tr('No question yet', 'अभी कोई प्रश्न नहीं');
     const born = chartLine(session.chart);
     const canChart = hasChartDetails(session.chart);
     const call = session.mode === 'call';
+    dock = document.getElementById('astroCallDock');
     if (!dock) {
       dock = document.createElement('div');
       dock.id = 'astroCallDock';
@@ -1962,7 +2018,8 @@
         <button type="button" class="btn quiet" id="connectBlock">${tr('Block', 'ब्लॉक')}</button>
       </div>
     </div></div>`;
-    watch(session, 'astrologer', token);
+    paintClock();
+    paintMeter(session);
     if (call) {
       setVoiceNote(tr('Waiting for the call to start.', 'कॉल शुरू होने की प्रतीक्षा।'));
       if (session.status === 'active') joinVoice();
@@ -2163,12 +2220,29 @@
       onError: showErr,
     });
   }
+  function localIsoDate(tz) {
+    try {
+      return new Intl.DateTimeFormat('en-CA', {timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit'}).format(new Date());
+    } catch {
+      return new Date().toISOString().slice(0, 10);
+    }
+  }
+  function fmtLocalStamp(iso) {
+    if (!iso) return '';
+    try {
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return String(iso).slice(0, 16).replace('T', ' ');
+      return d.toLocaleString(typeof loc === 'function' ? loc() : undefined, {dateStyle: 'medium', timeStyle: 'short'});
+    } catch {
+      return String(iso).slice(0, 16).replace('T', ' ');
+    }
+  }
   function loadAstroTodayCard(host) {
     if (!host) return;
-    const todayIso = new Date().toISOString().slice(0, 10);
     const lang = (typeof S !== 'undefined' && S.lang === 'hi') ? 'hi' : 'en';
     const p = (typeof activeProfile === 'function' && activeProfile()) || null;
     const place = (p && p.place && p.place.lat != null) ? p.place : {name: 'New Delhi, India', lat: 28.6139, lon: 77.2090, tz: 'Asia/Kolkata'};
+    const todayIso = localIsoDate(place.tz);
     const cacheKey = todayIso + '|' + lang + '|' + place.lat + '|' + place.lon;
     const renderToday = (g, h) => {
       if (!host.isConnected) return;
@@ -2194,7 +2268,7 @@
     }
     host.innerHTML = `<h3>${tr("Today's Panchang & transits", 'आज का पंचांग और गोचर')}</h3>${skelBlock(76)}`;
     Promise.all([
-      api(`/api/panchang?lat=${encodeURIComponent(place.lat)}&lon=${encodeURIComponent(place.lon)}&tz=${encodeURIComponent(place.tz)}&date=${encodeURIComponent(todayIso)}`),
+      api(`/api/panchang?lat=${encodeURIComponent(place.lat)}&lon=${encodeURIComponent(place.lon)}&tz=${encodeURIComponent(place.tz)}`),
       api(`/api/horoscope?sign=Aries&lang=${encodeURIComponent(lang)}&date=${encodeURIComponent(todayIso)}`).catch(() => ({})),
     ]).then(([g, h]) => {
       astroTodayCache = {key: cacheKey, g: g, h: h};
@@ -2273,8 +2347,8 @@
         const net = ((Number(s.astro_cents) || 0) / 100).toFixed(2);
         const modeLbl = s.mode === 'call' ? tr('Call', 'कॉल') : tr('Chat', 'चैट');
         return `<div class="card"><div class="spread"><b>${esc(modeLbl)}</b><span class="tag">${esc(s.paid ? tr('Paid', 'भुगतान') : tr('Unpaid', 'बाकी'))}</span></div>
-          <p class="small muted">${esc(String(s.ended_at || '').slice(0, 16).replace('T', ' '))}</p>
-          <p class="session-breakdown">${tr('Gross', 'कुल')} ${gross} · ${tr('Drishti fee', 'दृष्टि शुल्क')} ${fee} · <b>${tr('Net', 'शुद्ध')} ${net}</b></p></div>`;
+          <p class="small muted">${esc(fmtLocalStamp(s.ended_at))}</p>
+          <p class="session-breakdown">${tr('Gross', 'कुल')} $${gross} · ${tr('Drishti fee', 'दृष्टि शुल्क')} $${fee} · <b>${tr('Net', 'शुद्ध')} $${net}</b></p></div>`;
       }).join('')
         || `<p class="sub">${tr('No past sessions yet.', 'अभी कोई पुराना सत्र नहीं।')}</p>`;
       main.innerHTML = `<h2>${tr('Sessions', 'सत्र')}</h2>${liveCard}${past}`;
@@ -2295,7 +2369,7 @@
         <form class="card" id="rateForm"><h3>${tr('Rate per minute', 'प्रति मिनट शुल्क')}</h3>
           <div class="field"><label class="lbl" for="rateDollars">${tr('USD per minute', 'USD प्रति मिनट')}</label>
             <input class="input" id="rateDollars" inputmode="decimal" value="${esc((Number(me.rate_cents) / 100).toFixed(2))}" aria-label="${tr('Rate per minute', 'प्रति मिनट शुल्क')}"></div>
-          <p class="sub">${(plans.low / 100).toFixed(2)}–${(plans.high / 100).toFixed(2)}</p>
+          <p class="sub">$${(plans.low / 100).toFixed(2)}–$${(plans.high / 100).toFixed(2)}</p>
           <button class="btn" id="saveRateBtn" type="submit">${tr('Save rate', 'शुल्क सहेजें')}</button></form>
         <div id="hoursMount"></div>
         <div class="card"><h3>${tr('Payout method', 'भुगतान तरीका')}</h3><p>${money.payout_method === 'paypal' ? 'PayPal' : 'Stripe'}</p>
@@ -2364,7 +2438,7 @@
     if (changePay && !$('#rateForm')) changePay.onclick = openPayoutChooser;
     const back = $('#switchUser');
     if (back) back.onclick = switchToUser;
-    $('#astroApp nav button').forEach(b => b.onclick = () => {
+    $$('#astroApp nav button').forEach(b => b.onclick = () => {
       const nextTab = b.dataset.tab;
       sessionStorage.setItem('dr-astro-tab', nextTab);
       if (live && live.role === 'astrologer') {
