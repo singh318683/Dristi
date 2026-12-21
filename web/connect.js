@@ -2501,9 +2501,11 @@
         ${row('Usual hours', 'सामान्य समय', esc(hours))}
         ${row('Rating', 'रेटिंग', esc(a.rating_summary || ''))}
         ${row('Applied', 'आवेदन', applied)}
+        ${Number(a.unpaid_cents) > 0 ? row('Unpaid', 'बाकी', `<b>${esc(a.unpaid_label || '')}</b>${a.payout_method ? ' · ' + esc(a.payout_method === 'paypal' ? 'PayPal' : 'Stripe') + (a.payout_mask && a.payout_method === 'paypal' ? ' ' + esc(a.payout_mask) : '') : ' · ' + tr('no payout method yet', 'भुगतान तरीका अभी सेट नहीं')}`) : ''}
       </div>
       ${a.bio ? `<p class="admin-bio"><b>${tr('Bio', 'परिचय')}</b><br>${esc(a.bio)}</p>` : ''}
-      <div class="admin-acts">${actions}${reset}</div>
+      <div class="admin-acts">${actions}${reset}${a.payout_ready ? `<button type="button" class="btn" data-paynow="${esc(a.id)}" data-name="${esc(a.name || '')}" data-amount="${esc(a.unpaid_label || '')}" data-method="${esc(a.payout_method === 'paypal' ? 'PayPal' : 'Stripe')}">${tr('Pay now', 'अभी भुगतान करें')} (${esc(a.unpaid_label || '')})</button>` : ''}</div>
+      <p class="sub admin-paynote" hidden></p>
     </div>`;
     }).join('') || `<p>${tr('No applications.', 'कोई आवेदन नहीं।')}</p>`);
     let reports = [];
@@ -2518,6 +2520,35 @@
         await api('/api/connect/admin/reports/' + encodeURIComponent(b.dataset.review), {reviewed: b.dataset.to === '1'}, token);
         render();
       } catch (err) { b.disabled = false; showErr(err); }
+    });
+    document.querySelectorAll('#portalBody [data-paynow]').forEach(b => b.onclick = async () => {
+      const card = b.closest('[data-id]');
+      const note = card ? card.querySelector('.admin-paynote') : null;
+      const name = b.dataset.name || '';
+      const amount = b.dataset.amount || '';
+      const method = b.dataset.method || '';
+      if (!window.confirm(tr(
+        'Pay ' + name + ' ' + amount + ' now via ' + method + '? This skips the 7-day hold. These earnings will be marked paid, so Monday\'s payout will not pay them again.',
+        name + ' को अभी ' + method + ' से ' + amount + ' भेजें? यह 7 दिन की प्रतीक्षा छोड़ देता है। यह कमाई भुगतान मान ली जाएगी, इसलिए सोमवार का भुगतान इसे दोबारा नहीं भेजेगा।'))) return;
+      b.disabled = true;
+      b.setAttribute('aria-busy', 'true');
+      const prev = b.textContent;
+      b.innerHTML = '<span class="pay-spin" aria-hidden="true"></span> ' + esc(prev);
+      if (note) { note.hidden = true; note.textContent = ''; }
+      try {
+        const got = await api('/api/connect/admin/astrologers/' + encodeURIComponent(b.dataset.paynow) + '/payout-now', {}, token);
+        const msg = tr('Paid ' + (got.amount_label || amount) + ' to ' + name + ' via ' + method + '.', name + ' को ' + method + ' से ' + (got.amount_label || amount) + ' भेजा गया।');
+        if (window.toast) toast(msg);
+        await render();
+      } catch (err) {
+        b.disabled = false;
+        b.removeAttribute('aria-busy');
+        b.textContent = prev;
+        const detail = err && err.body && err.body.detail;
+        const text = (detail && typeof detail === 'object' && detail.message) || (err && err.message) || tr('The payout could not be sent.', 'भुगतान नहीं भेजा जा सका।');
+        if (note) { note.hidden = false; note.textContent = text; }
+        showErr(new Error(text));
+      }
     });
     document.querySelectorAll('#portalBody [data-reset]').forEach(b => b.onclick = async () => {
       const card = b.closest('[data-id]');

@@ -96,3 +96,188 @@ def test_frontend_js_syntax_and_key_features(tmp_path):
     assert "astroSignOut" in connect_js
     assert "if (!voiceDebugOn) return;" in connect_js
     assert "minimizeUserCall" in index_html
+
+
+# ---------------------------------------------------------------- admin Pay now
+
+def _paynow_client(tmp_path, monkeypatch):
+    monkeypatch.setenv("DRISHTI_DB", str(tmp_path / "paynow.db"))
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("ASTROLOGER_CONNECT_ENABLED", "1")
+    monkeypatch.setenv("ASTROLOGER_CONNECT_ALLOW_SQLITE", "1")
+    monkeypatch.setenv("ADMIN_TOKEN", "admin-test-token")
+    monkeypatch.setenv("PAYPAL_ENV", "sandbox")
+    monkeypatch.setenv("PAYPAL_CLIENT_ID", "test-id")
+    monkeypatch.setenv("PAYPAL_CLIENT_SECRET", "test-secret")
+    monkeypatch.delenv("STRIPE_SECRET_KEY", raising=False)
+    sys.path.insert(0, os.path.join(ROOT, "server"))
+    import app
+    from fastapi.testclient import TestClient
+    return TestClient(app.app)
+
+
+def _seed_astro_with_held_earnings(astro_id="astro_pay", method="paypal", amounts=(314, 2850, 357)):
+    import db
+    base = datetime(2026, 12, 21, 15, 0, 0, tzinfo=timezone.utc)
+    with db.connect() as con:
+        store.ensure(con)
+        con.execute(
+            """insert into ac_astrologer(id, email, password_hash, name, specialties, languages, years, bio, rate_cents, status, online, plan_status, trial_ends, created)
+               values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (astro_id, astro_id + "@example.com", store.hash_password("password123"), "Sheela Test",
+             '["Vedic"]', '["English"]', 5, "Bio", 100, "approved", 1, "trialing",
+             (base + timedelta(days=90)).isoformat(), base.isoformat()),
+        )
+        if method == "paypal":
+            con.execute("update ac_astrologer set payout_method='paypal', paypal_email=? where id=?", ("sheela@example.com", astro_id))
+        for i, cents in enumerate(amounts):
+            # Earned Monday Dec 21; held until Monday Dec 28 (inside the 7-day hold).
+            con.execute(
+                "insert into ac_earning(session_id, astrologer_id, amount_cents, platform_cents, fee_cents, available_at, payout_id) values(?,?,?,?,?,?,null)",
+                (f"sess_{astro_id}_{i}", astro_id, cents, 0, 0, (base + timedelta(days=7, seconds=i)).isoformat()),
+            )
+    return astro_id
+
+
+def _earnings(astro_id):
+    import db
+    with db.connect() as con:
+        return con.execute("select session_id, payout_id from ac_earning where astrologer_id=? order by session_id", (astro_id,)).fetchall()
+
+
+def _count(sql, params=()):
+    import db
+    with db.connect() as con:
+        store.ensure(con)
+        return con.execute(sql, params).fetchone()[0]
+
+
+ADMIN = {"Authorization": "Bearer admin-test-token"}
+
+
+def test_admin_list_shows_unpaid_balance_and_method(tmp_path, monkeypatch):
+    client = _paynow_client(tmp_path, monkeypatch)
+    astro_id = _seed_astro_with_held_earnings()
+    rows = client.get("/api/connect/admin/astrologers", headers=ADMIN).json()["astrologers"]
+    row = next(r for r in rows if r["id"] == astro_id)
+    assert row["unpaid_cents"] == 3521
+    assert row["unpaid_label"] == "$35.21"
+    assert row["payout_method"] == "paypal"
+    assert row["payout_ready"] is True
+
+
+def test_pay_now_requires_admin(tmp_path, monkeypatch):
+    import connect_paypal
+    client = _paynow_client(tmp_path, monkeypatch)
+    astro_id = _seed_astro_with_held_earnings()
+    calls = []
+    monkeypatch.setattr(connect_paypal, "send_payout", lambda *a, **k: calls.append(a) or {"batch_id": "X"})
+    assert client.post(f"/api/connect/admin/astrologers/{astro_id}/payout-now").status_code == 401
+    assert client.post(f"/api/connect/admin/astrologers/{astro_id}/payout-now", headers={"Authorization": "Bearer wrong"}).status_code == 401
+    assert calls == []
+
+
+def test_pay_now_pays_held_earnings_and_monday_cron_does_not_repay(tmp_path, monkeypatch):
+    import connect_paypal
+    client = _paynow_client(tmp_path, monkeypatch)
+    astro_id = _seed_astro_with_held_earnings()
+    calls = []
+
+    def fake_send(email, cents, batch):
+        calls.append((email, cents, batch))
+        return {"batch_id": "PPBATCH123"}
+
+    monkeypatch.setattr(connect_paypal, "send_payout", fake_send)
+    # Before the hold ends, Monday's cron sees nothing for this astrologer.
+    assert [c for c in store.payout_candidates(datetime(2026, 12, 21, 18, 0, tzinfo=timezone.utc)) if c["astrologer_id"] == astro_id] == []
+
+    res = client.post(f"/api/connect/admin/astrologers/{astro_id}/payout-now", headers=ADMIN)
+    assert res.status_code == 200, res.text
+    got = res.json()
+    assert got["amount_cents"] == 3521 and got["amount_label"] == "$35.21"
+    assert got["method"] == "paypal" and got["external_id"] == "PPBATCH123" and got["count"] == 3
+    assert got["id"].startswith("paynow-" + astro_id + "-")
+    assert len(calls) == 1 and calls[0][0] == "sheela@example.com" and calls[0][1] == 3521
+    assert calls[0][2] == got["id"]  # unique sender batch id, never the ISO-week id
+
+    assert all(p == got["id"] for _, p in _earnings(astro_id))
+    assert _count("select count(*) from ac_payout where id=? and status='paid' and paypal_batch='PPBATCH123'", (got["id"],)) == 1
+    assert _count("select count(*) from ac_ledger where tx_id=?", ("payout-" + got["id"],)) == 2  # debit payable + credit cash
+
+    # (b) Monday's cron, even after the 7-day hold ends, finds nothing: no double payout.
+    for when in (datetime(2026, 12, 29, 12, 0, tzinfo=timezone.utc), datetime(2027, 1, 11, 12, 0, tzinfo=timezone.utc)):
+        assert [c for c in store.payout_candidates(when) if c["astrologer_id"] == astro_id] == []
+    listed = client.get("/api/connect/admin/astrologers", headers=ADMIN).json()["astrologers"]
+    assert next(r for r in listed if r["id"] == astro_id)["unpaid_cents"] == 0
+
+    # (c) Second click: clean error, PayPal not called again.
+    again = client.post(f"/api/connect/admin/astrologers/{astro_id}/payout-now", headers=ADMIN)
+    assert again.status_code == 400
+    assert again.json()["detail"]["error"] == "nothing_to_pay"
+    assert len(calls) == 1
+
+
+def test_pay_now_failure_leaves_earnings_unpaid(tmp_path, monkeypatch):
+    import connect_paypal
+    client = _paynow_client(tmp_path, monkeypatch)
+    astro_id = _seed_astro_with_held_earnings()
+
+    def boom(*a, **k):
+        raise connect_paypal.PayPalError("paypal_rejected")
+
+    monkeypatch.setattr(connect_paypal, "send_payout", boom)
+    res = client.post(f"/api/connect/admin/astrologers/{astro_id}/payout-now", headers=ADMIN)
+    assert res.status_code == 502
+    assert res.json()["detail"]["error"] == "payout_failed"
+    assert all(p is None for _, p in _earnings(astro_id))
+    assert _count("select count(*) from ac_payout where astrologer_id=?", (astro_id,)) == 0
+    # Still payable later by Monday's cron once the hold ends.
+    later = [c for c in store.payout_candidates(datetime(2026, 12, 29, 12, 0, tzinfo=timezone.utc)) if c["astrologer_id"] == astro_id]
+    assert len(later) == 1 and later[0]["amount_cents"] == 3521
+
+
+def test_pay_now_rejects_under_one_dollar_and_missing_method(tmp_path, monkeypatch):
+    import connect_paypal
+    client = _paynow_client(tmp_path, monkeypatch)
+    calls = []
+    monkeypatch.setattr(connect_paypal, "send_payout", lambda *a, **k: calls.append(a) or {"batch_id": "X"})
+    small = _seed_astro_with_held_earnings("astro_small", amounts=(50,))
+    r1 = client.post(f"/api/connect/admin/astrologers/{small}/payout-now", headers=ADMIN)
+    assert r1.status_code == 400 and r1.json()["detail"]["error"] == "nothing_to_pay"
+    nomethod = _seed_astro_with_held_earnings("astro_nomethod", method="")
+    r2 = client.post(f"/api/connect/admin/astrologers/{nomethod}/payout-now", headers=ADMIN)
+    assert r2.status_code == 400 and r2.json()["detail"]["error"] == "payout_method_missing"
+    listed = {r["id"]: r for r in client.get("/api/connect/admin/astrologers", headers=ADMIN).json()["astrologers"]}
+    assert listed[small]["payout_ready"] is False and listed[nomethod]["payout_ready"] is False
+    assert calls == []
+
+
+def test_pay_now_stripe_uses_unique_idempotency_key(tmp_path, monkeypatch):
+    import connect_stripe
+    import db
+    client = _paynow_client(tmp_path, monkeypatch)
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_x")
+    astro_id = _seed_astro_with_held_earnings("astro_stripe", method="")
+    with db.connect() as con:
+        con.execute("update ac_astrologer set payout_method='stripe', stripe_account='acct_123' where id=?", (astro_id,))
+    monkeypatch.setattr(connect_stripe, "retrieve_account", lambda secret, acct: {"ok": True})
+    monkeypatch.setattr(connect_stripe, "payouts_ready", lambda account: True)
+    keys = []
+
+    def fake_transfer(secret, cents, dest, key):
+        keys.append((cents, dest, key))
+        return {"id": "tr_999"}
+
+    monkeypatch.setattr(connect_stripe, "create_transfer", fake_transfer)
+    res = client.post(f"/api/connect/admin/astrologers/{astro_id}/payout-now", headers=ADMIN)
+    assert res.status_code == 200, res.text
+    got = res.json()
+    assert got["method"] == "stripe" and got["external_id"] == "tr_999" and got["amount_cents"] == 3521
+    assert keys == [(3521, "acct_123", got["id"])]
+    assert _count("select count(*) from ac_payout where id=? and status='paid' and stripe_transfer='tr_999'", (got["id"],)) == 1
+    assert all(p == got["id"] for _, p in _earnings(astro_id))
+
+
+def test_admin_frontend_has_pay_now_button():
+    js = open(os.path.join(ROOT, "web", "connect.js"), encoding="utf-8").read()
+    assert "data-paynow" in js and "payout-now" in js and "window.confirm(" in js
