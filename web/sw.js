@@ -1,5 +1,5 @@
-const CACHE = 'drishti-v64';
-const FRESH = ['/', '/index.html', '/connect.js', '/hours-editor.js', '/birthpicker.js', '/sw.js', '/privacy.html', '/terms.html', '/support.html'];
+const CACHE = 'drishti-v67';
+const FRESH = ['/', '/index.html', '/join', '/connect.js', '/hours-editor.js', '/birthpicker.js', '/sw.js', '/privacy.html', '/terms.html', '/support.html'];
 const FILES = ['/', '/index.html', '/birthpicker.js', '/connect.js', '/hours-editor.js', '/manifest.json', '/icon-192.png', '/icon-512.png', '/privacy.html', '/terms.html', '/support.html', '/demo-greeting.wav'];
 function freshRequest(url) {
   return new Request(url, {cache: 'no-store'});

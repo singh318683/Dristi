@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
+<link rel="icon" type="image/png" href="/favicon.png">
 <title>Drishti · Astrologer sign-up</title>
 <style>
 :root{
@@ -226,7 +227,7 @@ a{color:var(--primary);overflow-wrap:anywhere}
   <p class="foot">Ikshana Solutions LLC · <a href="/support.html" data-en="Support" data-hi="सहायता">Support</a></p>
 </div>
 
-<script src="/hours-editor.js?v=drishti-v64"></script>
+<script src="/hours-editor.js?v=drishti-v67"></script>
 <script>
 (function () {
   'use strict';
@@ -499,8 +500,22 @@ a{color:var(--primary);overflow-wrap:anywhere}
 
   // ------------------------------------------------------------------ api ----
   var TOKEN_KEY = 'dr-join-token';
-  function getToken() { try { return sessionStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; } }
-  function setToken(v) { try { if (v) sessionStorage.setItem(TOKEN_KEY, v); else sessionStorage.removeItem(TOKEN_KEY); } catch (e) {} }
+  function getToken() {
+    try {
+      var v = localStorage.getItem(TOKEN_KEY);
+      if (v) return v;
+      var legacy = sessionStorage.getItem(TOKEN_KEY);
+      if (legacy) { localStorage.setItem(TOKEN_KEY, legacy); sessionStorage.removeItem(TOKEN_KEY); return legacy; }
+    } catch (e) {}
+    return '';
+  }
+  function setToken(v) {
+    try {
+      if (v) localStorage.setItem(TOKEN_KEY, v);
+      else localStorage.removeItem(TOKEN_KEY);
+      sessionStorage.removeItem(TOKEN_KEY);
+    } catch (e) {}
+  }
   // A plain browser: no app shell header is sent, so the server treats this as the website.
   function call(path, body, auth) {
     var headers = {'Content-Type': 'application/json'};
@@ -579,6 +594,15 @@ a{color:var(--primary);overflow-wrap:anywhere}
       if (err.code === 'must_change') { show('pass'); return null; }
       if (err.status === 401) { signOut(); return null; }
       fail(err);
+      if (!cached) {
+        var box = $('#accountView');
+        if (box) {
+          box.innerHTML = '<div class="card"><p>' + t('Could not load your account right now. Please check your connection and try again.', 'अभी आपका खाता लोड नहीं हो सका। कृपया अपना कनेक्शन जांचें और फिर कोशिश करें।') + '</p><button type="button" class="btn" id="btnRetryLoad">' + t('Retry', 'पुनः प्रयास करें') + '</button></div>';
+          show('account');
+          var rb = $('#btnRetryLoad');
+          if (rb) rb.onclick = function () { clearErr(); rb.disabled = true; loadAccount(); };
+        }
+      }
       return null;
     });
   }
