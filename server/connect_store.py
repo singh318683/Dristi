@@ -1292,9 +1292,14 @@ def admin_list() -> list[dict]:
         ensure(con)
         rows = con.execute(
             """select id, name, specialties, languages, years, rate_cents, rating_tenths, online, status, photo, email,
-                      plan_status, bio, created, plan_interval, trial_ends, period_end, hours
+                      plan_status, bio, created, plan_interval, trial_ends, period_end, hours,
+                      coalesce(payout_method, ''), coalesce(paypal_email, ''), coalesce(stripe_account, '')
                from ac_astrologer
                order by case when status='pending' then 0 else 1 end, created desc""").fetchall()
+        unpaid_rows = con.execute(
+            """select astrologer_id, coalesce(sum(amount_cents), 0) from ac_earning
+               where payout_id is null and amount_cents>0 group by astrologer_id""").fetchall()
+        unpaid_by = {r[0]: int(r[1] or 0) for r in unpaid_rows}
         stats = _rating_stats(con)
     out = []
     for row in rows:
@@ -1314,8 +1319,112 @@ def admin_list() -> list[dict]:
             item["rating_summary"] = f"{tenths // 10}.{tenths % 10} ★ ({count} rating{'s' if count != 1 else ''})"
         else:
             item["rating_summary"] = ""
+        unpaid = unpaid_by.get(row[0], 0)
+        method = row[18] or ("stripe" if row[20] else "")
+        if method == "paypal" and row[19]:
+            dest = mask_email(row[19])
+        elif method == "stripe" and row[20]:
+            dest = "Stripe"
+        else:
+            method, dest = "", ""
+        item["unpaid_cents"] = unpaid
+        item["unpaid_label"] = money.money_label(unpaid)
+        item["payout_method"] = method
+        item["payout_mask"] = dest
+        item["payout_ready"] = bool(method) and unpaid >= 100 and row[0] != connect_demo.DEMO_ID
         out.append(item)
     return out
+
+
+def _payout_now_method(con, astrologer_id: str) -> tuple[str, str, str]:
+    row = con.execute(
+        "select coalesce(payout_method, ''), coalesce(paypal_email, ''), coalesce(stripe_account, '') from ac_astrologer where id=?",
+        (astrologer_id,)).fetchone()
+    if not row:
+        raise ConnectError("not_found", 404)
+    method = row[0] or ("stripe" if row[2] else "")
+    if method == "paypal" and row[1]:
+        return "paypal", row[1], row[2] or ""
+    if method == "stripe" and row[2]:
+        return "stripe", "", row[2]
+    raise ConnectError("payout_method_missing", 400, "This astrologer has not set up PayPal or Stripe payouts.")
+
+
+def reserve_payout_now(astrologer_id: str) -> dict:
+    """Claim every unpaid earning of one astrologer for an immediate admin payout.
+
+    The 7-day available_at hold is ignored on purpose. Claimed rows get payout_id set to a
+    unique 'paynow-...' id, so the Monday cron (which only pays payout_id IS NULL) can never
+    pay them again. If sending fails, release_payout_now puts them back.
+    """
+    if astrologer_id == connect_demo.DEMO_ID:
+        raise ConnectError("demo_no_payout", 400, "The review demo has no payouts.")
+    moment = now()
+    with db.connect() as con:
+        ensure(con)
+        if con.dialect == "postgres":
+            con.execute("select id from ac_astrologer where id=? for update", (astrologer_id,))
+        method, paypal_email, stripe_account = _payout_now_method(con, astrologer_id)
+        # Earnings claimed by a Pay now that is still being sent are left alone.
+        pending = con.execute(
+            "select id from ac_payout where astrologer_id=? and status='sending'", (astrologer_id,)).fetchone()
+        if pending:
+            raise ConnectError("payout_in_progress", 409, "Another Pay now for this astrologer is still being sent.")
+        rows = con.execute(
+            "select session_id, amount_cents from ac_earning where astrologer_id=? and payout_id is null and amount_cents>0",
+            (astrologer_id,)).fetchall()
+        ids = [r[0] for r in rows]
+        cents = sum(int(r[1] or 0) for r in rows)
+        if not ids or cents < 100:
+            raise ConnectError("nothing_to_pay", 400, "Unpaid earnings are under $1.00, so there is nothing to pay now.")
+        stamp = moment.strftime("%Y%m%dT%H%M%S")
+        payout_id = "paynow-" + astrologer_id + "-" + stamp + "-" + secrets.token_hex(3)
+        claimed = 0
+        for sid in ids:
+            cur = con.execute(
+                "update ac_earning set payout_id=? where session_id=? and payout_id is null", (payout_id, sid))
+            claimed += int(getattr(cur, "rowcount", 1) or 0)
+        if claimed != len(ids):
+            raise ConnectError("payout_in_progress", 409, "These earnings changed while paying. Please refresh.")
+        con.execute(
+            """insert into ac_payout(id, astrologer_id, amount_cents, stripe_transfer, paypal_batch, status, created)
+               values(?,?,?,'','','sending',?)""",
+            (payout_id, astrologer_id, cents, _iso(moment)))
+    return {"payout_id": payout_id, "astrologer_id": astrologer_id, "amount_cents": cents,
+            "amount_label": money.money_label(cents), "method": method, "paypal_email": paypal_email,
+            "stripe_account": stripe_account, "count": len(ids), "earning_ids": ids}
+
+
+def complete_payout_now(payout_id: str, external_id: str, provider: str) -> dict:
+    paypal = provider == "paypal"
+    with db.connect() as con:
+        ensure(con)
+        row = con.execute("select astrologer_id, amount_cents, status from ac_payout where id=?", (payout_id,)).fetchone()
+        if not row:
+            raise ConnectError("not_found", 404)
+        astrologer_id, cents = row[0], int(row[1])
+        if row[2] != "paid":
+            con.execute(
+                "update ac_payout set status='paid', stripe_transfer=?, paypal_batch=? where id=?",
+                ("" if paypal else external_id, external_id if paypal else "", payout_id))
+            _post(con, "payout-" + payout_id, [
+                (f"payable:{astrologer_id}", cents, 0),
+                ("cash:paypal" if paypal else "cash:stripe", 0, cents),
+            ], "payout", payout_id)
+        count = con.execute("select count(*) from ac_earning where payout_id=?", (payout_id,)).fetchone()[0]
+    return {"id": payout_id, "amount_cents": cents, "amount_label": money.money_label(cents),
+            "method": provider, "external_id": external_id, "count": int(count)}
+
+
+def release_payout_now(payout_id: str) -> None:
+    """Sending failed: put the claimed earnings back to unpaid and drop the 'sending' record."""
+    with db.connect() as con:
+        ensure(con)
+        row = con.execute("select status from ac_payout where id=?", (payout_id,)).fetchone()
+        if not row or row[0] != "sending":
+            return
+        con.execute("update ac_earning set payout_id=null where payout_id=?", (payout_id,))
+        con.execute("delete from ac_payout where id=? and status='sending'", (payout_id,))
 
 
 def admin_decide(astrologer_id: str, action: str) -> dict:
