@@ -68,6 +68,9 @@ def test_heartbeat_timeout_has_background_grace_buffer(tmp_path, monkeypatch):
     store.credit_topup("dev1", "stripe", "wallet_5", "pi_grace")
     sess = store.start_session("dev1", astro_id, "call", "Test", None, "idem_grace")
     store.accept_session(sess["id"], astro_id)
+    # Calls stay pending until both sides send and hear; report that so this test covers heartbeat grace.
+    store.report_media(sess["id"], "user", "dev1", None, True, True, False)
+    store.report_media(sess["id"], "astrologer", None, astro_id, True, True, False)
 
     # At +65s (past old 50s timeout, inside new 90s grace), session stays active when user heartbeats.
     monkeypatch.setattr(store, "now", lambda: base + timedelta(seconds=65))

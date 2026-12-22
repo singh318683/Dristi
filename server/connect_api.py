@@ -172,6 +172,15 @@ class HeartbeatIn(BaseModel):
     device: str = ""
 
 
+class MediaIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    role: Literal["user", "astrologer"]
+    device: str = ""
+    sent: bool = False
+    heard: bool = False
+    blocked: bool = False
+
+
 class MessageIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     sender: Literal["user", "astrologer"]
@@ -663,6 +672,13 @@ def api_heartbeat(session_id: str, body: HeartbeatIn, request: Request):
     return _run(lambda: store.heartbeat(session_id, body.role, body.device, astro_id))
 
 
+@router.post("/api/connect/sessions/{session_id}/media")
+def api_media(session_id: str, body: MediaIn, request: Request):
+    _gate()
+    astro_id = _astro_id(request) if body.role == "astrologer" else None
+    return _run(lambda: store.report_media(session_id, body.role, body.device, astro_id, body.sent, body.heard, body.blocked))
+
+
 @router.post("/api/connect/sessions/{session_id}/end")
 def api_end(session_id: str, body: DeviceIn, request: Request):
     _gate()
@@ -799,6 +815,18 @@ def api_admin_reports(request: Request):
 def api_admin_review(report_id: str, body: ReviewIn, request: Request):
     _admin(request)
     return _run(lambda: store.admin_review_report(report_id, body.reviewed))
+
+
+@router.get("/api/connect/admin/sessions")
+def api_admin_sessions(request: Request):
+    _admin(request)
+    return {"sessions": store.admin_sessions()}
+
+
+@router.post("/api/connect/admin/sessions/{session_id}/refund")
+def api_admin_refund(session_id: str, request: Request):
+    _admin(request)
+    return _run(lambda: store.admin_refund_session(session_id))
 
 
 @router.get("/api/connect/admin/ratings")
