@@ -39,6 +39,7 @@ Other env: `DRISHTI_DB` (sqlite path, used when `DATABASE_URL` is unset), `LLM_R
 | `DATABASE_URL` | no | Postgres URL (`postgres://` or `postgresql://`). Neon: use the **pooled** string (host contains `-pooler`). SSL is added when the URL does not set `sslmode`. When set, wallets, sign-in, birth profiles and Acharya chats are stored there and survive redeploys. When unset, SQLite at `DRISHTI_DB` is used (default `server/data/app.db`; on Vercel, `/tmp/app.db`, which is wiped on each cold start). The phone still keeps a local copy either way. |
 | `DRISHTI_DB` | no | SQLite file. Ignored when `DATABASE_URL` is set. |
 | `APP_PUBLIC_URL` | only to send mail | Public origin used inside the magic-link email, e.g. `https://your-app.example`. |
+| `DRISHTI_PUBLIC_URL` | no | Origin for astrologer invite links and the invite-only notice. No path. Defaults to `https://drishti.ikshana-solutions.com`. `dristi-six.vercel.app` keeps serving the same pages. |
 | `SMTP_HOST` | no | If unset, email magic links are stored but not sent (the API does not return the token). |
 | `SMTP_PORT` | no | Default `587` (STARTTLS). |
 | `SMTP_USER` / `SMTP_PASSWORD` | with SMTP | SMTP login. Leave unset for an open relay on port 25. |

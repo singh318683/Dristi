@@ -5,8 +5,10 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
+sys.path.insert(0, os.path.dirname(__file__))
 import app  # noqa: E402
 import alerts  # noqa: E402
+from apply_flow import apply_invited  # noqa: E402
 
 ADMIN = {"Authorization": "Bearer admin-test-token"}
 SMTP_VARS = ("ALERT_SMTP_HOST", "ALERT_SMTP_PORT", "ALERT_SMTP_USER", "ALERT_SMTP_PASSWORD", "ALERT_SMTP_FROM",
@@ -68,7 +70,7 @@ def approvals(smtp):
 
 
 def apply(client, email="meera@example.com", name="Meera Sharma"):
-    res = client.post("/api/connect/apply", json={
+    res = apply_invited(client, {
         "email": email, "password": "correct-horse", "name": name,
         "specialties": ["career"], "languages": ["Hindi"], "years": 5, "bio": "Timing.", "rate_cents": 100,
     })
@@ -136,8 +138,9 @@ def test_nothing_is_sent_when_smtp_is_not_set(client, monkeypatch):
 
 
 def test_a_failing_smtp_does_not_break_the_approval(client, smtp):
-    smtp.fail = True
     astro_id = apply(client)
+    smtp.sent.clear()
+    smtp.fail = True
     res = decide(client, astro_id, "approve")
     assert res.status_code == 200 and res.json()["status"] == "approved"
     assert smtp.sent == []
@@ -152,9 +155,9 @@ def test_a_hanging_smtp_only_delays_the_approval_briefly(client, smtp, monkeypat
             time.sleep(1.5)
             raise OSError("slow")
 
+    astro_id = apply(client)
     monkeypatch.setattr(alerts.smtplib, "SMTP", Hang)
     monkeypatch.setattr(alerts, "APPROVAL_WAIT", 0.2)
-    astro_id = apply(client)
     started = time.monotonic()
     res = decide(client, astro_id, "approve")
     assert res.status_code == 200 and time.monotonic() - started < 1.2

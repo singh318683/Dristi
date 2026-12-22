@@ -8,11 +8,13 @@ from datetime import datetime, timezone
 import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
+sys.path.insert(0, os.path.dirname(__file__))
 import app  # noqa: E402
 import connect_api  # noqa: E402
 import connect_hours  # noqa: E402
 import connect_store as store  # noqa: E402
 import push  # noqa: E402
+from apply_flow import apply_invited  # noqa: E402
 
 PUSH_VARS = ("FCM_SERVICE_ACCOUNT_JSON", "FCM_PROJECT_ID", "APNS_KEY_ID", "APNS_TEAM_ID",
              "APNS_PRIVATE_KEY", "APNS_TOPIC", "APNS_SANDBOX", "PUSH_THROTTLE_HOURS")
@@ -39,7 +41,7 @@ def auth(token):
 
 
 def seed(client, email="meera@example.com", name="Meera Sharma", online=True):
-    created = client.post("/api/connect/apply", json={
+    created = apply_invited(client, {
         "email": email, "password": "correct-horse", "name": name,
         "specialties": ["career"], "languages": ["Hindi"], "years": 5, "bio": "Work.", "rate_cents": 100,
     })
@@ -297,10 +299,12 @@ def test_web_pieces_are_wired():
                    "/api/connect/astro/hours", "hoursMount"):
         assert needle in js, needle
     page = read("index.html")
-    assert '<script src="hours-editor.js?v=drishti-v65">' in page and ".connect-row.offline" in page
+    assert '<script src="hours-editor.js?v=drishti-v69">' in page and ".connect-row.offline" in page
     assert "'/hours-editor.js'" in read("sw.js")
     editor = read("hours-editor.js")
     assert "Copy Monday to Tue–Fri" in editor and "Asia/Kolkata" in editor
+    assert "hoursStatus" in editor and "readDom" in editor and "Hours saved" in editor
+    assert "Overnight hours such as 1:00 PM" in editor
     privacy = read("privacy.html")
     assert "push token" in privacy and "favourites" in privacy and "Firebase Cloud Messaging" in privacy
 

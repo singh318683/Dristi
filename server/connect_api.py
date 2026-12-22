@@ -30,6 +30,8 @@ _PLATFORM_EXEMPT = (
 # What /join may call from a plain browser when the platform list leaves "web" out.
 _BROWSER_ASTROLOGER_PATHS = frozenset({
     "/api/connect/apply",
+    "/api/connect/invite/check",
+    "/api/connect/invite/config",
     "/api/connect/astro/login",
     "/api/connect/astro/password",
     "/api/connect/astro/me",
@@ -197,6 +199,15 @@ def _refuse_android_signup(request: Request) -> None:
         raise HTTPException(403, "signup_not_in_app")
 
 
+def _client_ip(request: Request) -> str:
+    forwarded = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    if forwarded:
+        return forwarded[:80]
+    if request.client and request.client.host:
+        return request.client.host[:80]
+    return ""
+
+
 def _run(fn):
     try:
         return fn()
@@ -221,6 +232,21 @@ class ApplyIn(BaseModel):
     bio: str = ""
     rate_cents: int
     photo: str = ""
+    invite_code: str = Field(default="", max_length=40)
+    verification_code: str = Field(default="", max_length=12)
+
+
+class InviteCheckIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: str = Field(max_length=200)
+    code: str = Field(default="", max_length=40)
+
+
+class InviteIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: str = Field(max_length=200)
+    name: str = Field(default="", max_length=80)
+    send_email: bool = True
 
 
 class LoginIn(BaseModel):
@@ -412,11 +438,27 @@ def api_demo_credit(body: DeviceIn):
     return _run(lambda: store.grant_demo_credit(body.device))
 
 
+@router.get("/api/connect/invite/config")
+def api_invite_config():
+    """Public join address. The page and both sites read this so the domain stays configurable."""
+    _gate()
+    return {"join_url": alerts.join_page_url(), "contact": alerts.DEFAULT_TO, "days": store.INVITE_DAYS}
+
+
+@router.post("/api/connect/invite/check")
+def api_invite_check(body: InviteCheckIn, request: Request):
+    """Email plus invite code, typed or taken from the link. Does not consume the invite."""
+    _gate()
+    return _run(lambda: store.check_invite(body.email, body.code, _client_ip(request)))
+
+
 @router.post("/api/connect/apply")
 def api_apply(body: ApplyIn, request: Request):
     _gate()
     _refuse_android_signup(request)
-    return _run(lambda: store.apply_astrologer(body.email, body.password, body.name, body.specialties, body.languages, body.years, body.bio, body.rate_cents, body.photo))
+    return _run(lambda: store.apply_astrologer(
+        body.email, body.password, body.name, body.specialties, body.languages, body.years, body.bio,
+        body.rate_cents, body.photo, body.invite_code, body.verification_code, _client_ip(request)))
 
 
 @router.post("/api/connect/astro/login")
@@ -895,6 +937,24 @@ def api_block(body: BlockIn):
     return _run(lambda: store.block(body.device, body.astrologer_id))
 
 
+@router.post("/api/connect/admin/invites")
+def api_admin_invite(body: InviteIn, request: Request):
+    _admin(request)
+    return _run(lambda: store.create_invite(body.email, body.name, body.send_email))
+
+
+@router.get("/api/connect/admin/invites")
+def api_admin_invites(request: Request):
+    _admin(request)
+    return {"invites": store.list_invites()}
+
+
+@router.post("/api/connect/admin/invites/{invite_id}/revoke")
+def api_admin_revoke(invite_id: str, request: Request):
+    _admin(request)
+    return _run(lambda: store.revoke_invite(invite_id))
+
+
 @router.get("/api/connect/admin/astrologers")
 def api_admin_list(request: Request):
     _admin(request)
@@ -941,6 +1001,93 @@ def api_admin_decide(astrologer_id: str, body: DecideIn, request: Request):
 def api_admin_reset(astrologer_id: str, request: Request):
     _admin(request)
     return _run(lambda: store.reset_astro_password(astrologer_id))
+
+
+_PAYOUT_NOW_ERRORS = {
+    "nothing_to_pay": "Unpaid earnings are under $1.00, so there is nothing to pay now.",
+    "payout_method_missing": "This astrologer has not set up PayPal or Stripe payouts.",
+    "payout_in_progress": "Another Pay now for this astrologer is still being sent.",
+    "demo_no_payout": "The review demo has no payouts.",
+}
+
+
+def _payout_now_error(code: str, status: int, message: str) -> HTTPException:
+    return HTTPException(status, {"error": code, "message": message})
+
+
+@router.post("/api/connect/admin/astrologers/{astrologer_id}/payout-now")
+def api_admin_payout_now(astrologer_id: str, request: Request):
+    """Admin 'Pay now': pay all unpaid earnings of one astrologer immediately, skipping the 7-day hold."""
+    _admin(request)
+    try:
+        claim = store.reserve_payout_now(astrologer_id)
+    except store.ConnectError as e:
+        raise _payout_now_error(e.code, e.status, _PAYOUT_NOW_ERRORS.get(e.code, e.message or e.code)) from e
+    payout_id = claim["payout_id"]
+    method = claim["method"]
+    external = ""
+    try:
+        if method == "paypal":
+            if not connect_paypal.configured():
+                raise _payout_now_error("payouts_not_configured", 503, "PayPal payouts are not configured on the server.")
+            try:
+                paid = connect_paypal.send_payout(claim["paypal_email"], claim["amount_cents"], payout_id)
+                external = paid.get("batch_id") or ""
+            except connect_paypal.PayPalError as err:
+                if err.duplicate:
+                    external = payout_id
+                else:
+                    raise _payout_now_error("payout_failed", 502, "PayPal did not accept the payout (" + err.code + "). Nothing was marked paid.") from err
+        else:
+            stripe_key = (os.environ.get("STRIPE_SECRET_KEY") or "").strip()
+            if not stripe_key:
+                raise _payout_now_error("payouts_not_configured", 503, "Stripe payouts are not configured on the server.")
+            if not _payouts_ready(stripe_key, claim["stripe_account"]):
+                raise _payout_now_error("payouts_not_ready", 400, "This astrologer's Stripe account is not ready for payouts.")
+            try:
+                transfer = connect_stripe.create_transfer(stripe_key, claim["amount_cents"], claim["stripe_account"], payout_id)
+                external = transfer.get("id") or ""
+            except connect_stripe.StripeError as err:
+                raise _payout_now_error("payout_failed", 502, "Stripe did not accept the transfer. Nothing was marked paid.") from err
+        if not external:
+            raise _payout_now_error("payout_failed", 502, "The payout provider returned no payout id. Nothing was marked paid.")
+    except HTTPException:
+        store.release_payout_now(payout_id)
+        raise
+    except Exception:
+        store.release_payout_now(payout_id)
+        raise
+    return store.complete_payout_now(payout_id, external, method)
+
+
+class ManualPayoutIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    external_id: str = Field(min_length=1, max_length=120)
+    method: str = Field(default="paypal_manual", max_length=40)
+    note: str = Field(default="", max_length=500)
+    expected_cents: int | None = Field(default=None, ge=0)
+
+
+_MANUAL_PAYOUT_ERRORS = {
+    "nothing_to_pay": "This astrologer has no unpaid earnings.",
+    "payout_in_progress": "A payout for this astrologer is in progress. Please refresh and try again.",
+    "demo_no_payout": "The review demo has no payouts.",
+    "not_found": "Astrologer not found.",
+}
+
+
+@router.post("/api/connect/admin/astrologers/{astrologer_id}/record-manual-payout")
+def api_admin_record_manual_payout(astrologer_id: str, body: ManualPayoutIn, request: Request):
+    """Admin: record a payout already sent outside Drishti (e.g. manual PayPal) and mark those earnings paid.
+
+    Moves no money. Idempotent on external_id. expected_cents (optional) must match the unpaid balance.
+    """
+    _admin(request)
+    try:
+        return store.record_manual_payout(astrologer_id, body.external_id, body.method, body.note, body.expected_cents)
+    except store.ConnectError as e:
+        detail = {"error": e.code, "message": _MANUAL_PAYOUT_ERRORS.get(e.code, e.message or e.code), **e.extra}
+        raise HTTPException(e.status, detail) from e
 
 
 def _plan_return_urls(public: str, return_to: str) -> tuple[str, str]:

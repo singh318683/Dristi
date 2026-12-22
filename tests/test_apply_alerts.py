@@ -6,8 +6,10 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
+sys.path.insert(0, os.path.dirname(__file__))
 import alerts  # noqa: E402
 import app  # noqa: E402
+from apply_flow import apply_invited  # noqa: E402
 
 ADMIN = {"Authorization": "Bearer admin-test-token"}
 PNG = "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"0" * 200).decode()
@@ -63,11 +65,15 @@ def smtp(monkeypatch):
 
 
 def apply(client, email="rinku@example.com", name="Rinku S", photo=""):
-    return client.post("/api/connect/apply", json={
+    return apply_invited(client, {
         "email": email, "password": "correct-horse", "name": name,
         "specialties": ["career", "marriage"], "languages": ["Hindi", "English"], "years": 7,
         "bio": "Vedic astrology for 7 years.", "rate_cents": 150, "photo": photo,
     })
+
+
+def owner_messages(smtp):
+    return [m for m in smtp.sent if str(m["Subject"]).startswith("New Drishti astrologer application")]
 
 
 def text_of(msg):
@@ -77,8 +83,9 @@ def text_of(msg):
 
 def test_apply_emails_the_owner_with_the_application(client, smtp):
     assert apply(client, photo=PNG).status_code == 200
-    assert len(smtp.sent) == 1
-    msg = smtp.sent[0]
+    msgs = owner_messages(smtp)
+    assert len(msgs) == 1
+    msg = msgs[0]
     assert msg["To"] == "info@ikshana-solutions.com"
     assert msg["Subject"] == "New Drishti astrologer application: Rinku S"
     body = text_of(msg)
@@ -94,41 +101,55 @@ def test_apply_emails_the_owner_with_the_application(client, smtp):
 
 def test_apply_without_photo_and_with_a_big_photo(client, smtp):
     assert apply(client).status_code == 200
-    assert "Photo: none" in text_of(smtp.sent[0])
+    assert "Photo: none" in text_of(owner_messages(smtp)[0])
     big = "data:image/jpeg;base64," + base64.b64encode(b"1" * (160 * 1024)).decode()
     assert apply(client, "big@example.com", "Big", big).status_code == 200
-    assert "Photo: photo attached in portal" in text_of(smtp.sent[1])
-    assert not any(p.get_content_maintype() == "image" for p in smtp.sent[1].walk())
+    msgs = owner_messages(smtp)
+    assert "Photo: photo attached in portal" in text_of(msgs[1])
+    assert not any(p.get_content_maintype() == "image" for p in msgs[1].walk())
 
 
-def test_apply_is_a_no_op_when_smtp_is_not_set(client, monkeypatch):
+def test_apply_does_not_finish_without_a_verification_email(client, monkeypatch):
     def explode(*_a, **_k):
         raise AssertionError("smtp used")
     monkeypatch.setattr(alerts.smtplib, "SMTP", explode)
-    res = apply(client)
-    assert res.status_code == 200 and res.json()["status"] == "pending"
+    invited = client.post("/api/connect/admin/invites", headers=ADMIN, json={"email": "rinku@example.com", "name": "Rinku S"})
+    assert invited.status_code == 200 and invited.json()["email_sent"] is False
+    res = client.post("/api/connect/apply", json={
+        "email": "rinku@example.com", "password": "correct-horse", "name": "Rinku S",
+        "specialties": ["career"], "languages": ["Hindi"], "years": 7, "bio": "Vedic astrology for 7 years.",
+        "rate_cents": 150, "invite_code": invited.json()["code"],
+    })
+    assert res.status_code == 503 and res.json()["detail"] == "verification_unavailable"
+    assert client.get("/api/connect/admin/astrologers", headers=ADMIN).json()["astrologers"] == []
 
 
-def test_a_failing_smtp_does_not_break_apply(client, smtp):
-    smtp.fail = True
+def test_a_failing_owner_email_does_not_break_apply(client, smtp, monkeypatch):
+    class FailOwner(FakeSMTP):
+        def send_message(self, msg):
+            if str(msg["Subject"]).startswith("New Drishti"):
+                raise OSError("smtp down")
+            FakeSMTP.sent.append(msg)
+
+    monkeypatch.setattr(alerts.smtplib, "SMTP", FailOwner)
     res = apply(client, photo=PNG)
     assert res.status_code == 200 and res.json()["status"] == "pending"
-    assert smtp.sent == []
+    assert owner_messages(smtp) == []
     listing = client.get("/api/connect/admin/astrologers", headers=ADMIN).json()["astrologers"]
     assert [a["name"] for a in listing] == ["Rinku S"]
 
 
-def test_a_hanging_smtp_only_delays_apply_briefly(client, smtp, monkeypatch):
+def test_a_hanging_owner_email_only_delays_apply_briefly(client, smtp, monkeypatch):
     import time
 
-    class Hang(FakeSMTP):
-        def __init__(self, host, port, timeout=None):
-            pass
-
+    class HangOwner(FakeSMTP):
         def send_message(self, msg):
-            time.sleep(1.5)
+            if str(msg["Subject"]).startswith("New Drishti"):
+                time.sleep(1.5)
+            else:
+                FakeSMTP.sent.append(msg)
 
-    monkeypatch.setattr(alerts.smtplib, "SMTP", Hang)
+    monkeypatch.setattr(alerts.smtplib, "SMTP", HangOwner)
     monkeypatch.setattr(alerts, "APPLICATION_WAIT", 0.2)
     started = time.monotonic()
     assert apply(client).status_code == 200

@@ -14,7 +14,8 @@ The iOS shell does not load that production site. GitHub Actions writes the repo
 | `ANDROID_GOOGLE_PAY_ENABLED` | off | `1` offers Google Pay inside the Stripe wallet sheet, in the Android app only. Turn on only after Google Pay is enabled in the Stripe dashboard. |
 | `CONNECT_LOCK_ENDED_CHATS` | off | Android always locks a chat after it ends. `1` locks it for every client. |
 | `ASTROLOGER_CONNECT_ALLOW_SQLITE` | off | Tests only. Do not set this on Vercel. |
-| `ADMIN_TOKEN` | unset | Bearer token for `/#admin`. Approve, suspend, remove, or reset a password. A reset shows a temporary password once. The admin does not set the rate. |
+| `ADMIN_TOKEN` | unset | Bearer token for `/#admin`. Approve, suspend, remove, reset a password, or invite an astrologer. A reset shows a temporary password once. The admin does not set the rate. |
+| `DRISHTI_PUBLIC_URL` | `https://drishti.ikshana-solutions.com` | Origin only (no path) used in invite links, the invite email, and the invite-only notice. A trailing `/join` is ignored. `https://dristi-six.vercel.app/join` keeps working; new invites point at this origin. |
 | `ASTRO_RATE_MIN` | `0.30` | Lowest per-minute rate. A decimal is dollars. A whole number is cents (`30`). |
 | `ASTRO_RATE_MAX` | `5.00` | Highest per-minute rate. Same parsing. Default ceiling is $5.00 (`500` cents). |
 | `PLATFORM_COMMISSION_RATE` | `0.05` | Drishti's share of each session's gross. The provider keeps the rest (95%). |
@@ -32,6 +33,10 @@ The iOS shell does not load that production site. GitHub Actions writes the repo
 | `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | unset | Voice rooms. Tokens are minted only after a hold and an accepted call. |
 
 Customer payments for a live session are Stripe card payments. Apple Pay is not offered in the wallet sheet today (`applePay: 'never'`). On iOS they are person-to-person services under App Store guideline 3.1.3(d), not in-app purchases. StoreKit remains only for the $0.99 Acharya question. See `ios/APP_REVIEW.md` for the review risk. On Android they are a 1:1 online paid service under Google Play's Payments policy, and Play billing remains only for the $0.99 Acharya question. See [android/PLAY_REVIEW_NOTES.md](../android/PLAY_REVIEW_NOTES.md).
+
+## Invite-only sign-up
+
+Astrologers no longer apply through an open form. On `/#admin` the owner enters an email (and optionally a name) and gets a code such as `DRS-4821`, a link `{DRISHTI_PUBLIC_URL}/join?code=DRS-4821`, and the email text. The same letter is sent with the existing alert mail (`ALERT_SMTP_*`, falling back to `SMTP_*`). The code can be typed on `/join` or on the website's "Register as a live astrologer" screen; the link is optional. It can be opened as often as they like for 14 days, and it works only for the invited email. Submitting the form emails a 6-digit code to that inbox, and the application is saved only when the code matches. A forwarded invite, a wrong email, an expired code, a revoked code, or a code already used to apply is refused. Without a valid invite, `/join` says Drishti is invite only and gives `info@ikshana-solutions.com`. People who already applied or were approved still sign in. The Android and iPhone sites share this server, so both get the same rule. The Android app itself stays sign-in only.
 
 ## Who can be booked
 

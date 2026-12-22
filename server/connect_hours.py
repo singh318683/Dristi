@@ -4,6 +4,8 @@ Stored on ac_astrologer.hours as JSON:
     {"tz": "Asia/Kolkata", "days": {"mon": [["19:00", "22:00"]], "sat": [["10:00", "13:00"]]}}
 
 A range whose end is not after its start runs past midnight ("22:00"-"01:00").
+That overnight window belongs to the start day and spills into the next morning,
+so Monday 13:00-02:00 covers Monday afternoon and Tuesday before 02:00.
 The customer card shows the hours converted to the customer's own time zone
 when the app sends it (?tz=America/New_York), otherwise in the astrologer's zone.
 """
@@ -20,7 +22,8 @@ HI_DAYS = ("सोम", "मंगल", "बुध", "गुरु", "शुक�
 DEFAULT_TZ = "Asia/Kolkata"
 MAX_RANGES = 3
 MAX_GROUPS = 3
-_TIME = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+# HH:MM, and HH:MM:SS from some phone time inputs. Seconds are stored as HH:MM.
+_TIME = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d)(?:\.\d+)?)?$")
 # Short names people expect where the tz database only has a numeric one.
 _ABBR = {"Asia/Kolkata": "IST", "Asia/Calcutta": "IST", "Asia/Kathmandu": "NPT", "Asia/Dhaka": "BST",
          "Asia/Karachi": "PKT", "Asia/Dubai": "GST", "Asia/Singapore": "SGT"}
@@ -45,6 +48,11 @@ def _minutes(value: str) -> int:
     if not match:
         raise HoursError("bad_time")
     return int(match.group(1)) * 60 + int(match.group(2))
+
+
+def _hhmm(value: str) -> str:
+    minutes = _minutes(value)
+    return f"{minutes // 60:02d}:{minutes % 60:02d}"
 
 
 def empty() -> dict:
@@ -76,7 +84,8 @@ def normalize(raw) -> dict:
             start, end = _minutes(item[0]), _minutes(item[1])
             if start == end:
                 raise HoursError("bad_range")
-            clean.append([str(item[0]).strip(), str(item[1]).strip()])
+            # end < start is overnight, not an error: 13:00-02:00 runs past midnight.
+            clean.append([_hhmm(item[0]), _hhmm(item[1])])
         clean.sort(key=lambda r: _minutes(r[0]))
         if clean:
             days[key] = clean
@@ -160,6 +169,38 @@ def _local_week(hours: dict, viewer: ZoneInfo, moment: datetime) -> dict[int, li
     for ranges in out.values():
         ranges.sort()
     return out
+
+
+def _covers_range(start: int, end: int, minutes: int, *, spill: bool) -> bool:
+    """True when `minutes` falls in [start, end). Overnight ranges wrap past midnight.
+
+    spill=False: the clock time is on the day the range starts.
+    spill=True: the clock time is on the following morning.
+    """
+    if start < end:
+        return (not spill) and start <= minutes < end
+    if spill:
+        return minutes < end
+    return minutes >= start
+
+
+def covers(hours: dict | None, moment: datetime | None = None) -> bool:
+    """Whether `moment` falls inside the astrologer's usual hours, including overnight spill."""
+    hours = hours or empty()
+    if not hours.get("days"):
+        return False
+    source = zone(hours.get("tz")) or ZoneInfo(DEFAULT_TZ)
+    local = (moment or datetime.now(timezone.utc)).astimezone(source)
+    minutes = local.hour * 60 + local.minute
+    today = DAYS[local.weekday()]
+    yesterday = DAYS[(local.weekday() - 1) % 7]
+    for start_s, end_s in hours.get("days", {}).get(today, []):
+        if _covers_range(_minutes(start_s), _minutes(end_s), minutes, spill=False):
+            return True
+    for start_s, end_s in hours.get("days", {}).get(yesterday, []):
+        if _covers_range(_minutes(start_s), _minutes(end_s), minutes, spill=True):
+            return True
+    return False
 
 
 def summary(hours: dict | None, viewer_tz: str | None = None, moment: datetime | None = None) -> dict:

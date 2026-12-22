@@ -19,6 +19,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+import alerts
 import connect_api
 import connect_storekit
 import db
@@ -1116,10 +1117,20 @@ def support():
     return FileResponse(os.path.join(WEB, "support.html"))
 
 
+def _join_html() -> HTMLResponse:
+    """Invite links use DRISHTI_PUBLIC_URL (default the custom domain). Both hosts still serve this page."""
+    with open(os.path.join(WEB, "join.html"), encoding="utf-8") as f:
+        html = f.read()
+    html = html.replace(alerts.DEFAULT_PUBLIC_URL, alerts.public_base())
+    return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
+
+
 # Standalone astrologer sign-up page for the web. Not linked from the apps.
+# /join.html is registered here too so the public origin is filled in on both URLs.
 @app.get("/join")
+@app.get("/join.html")
 def join():
-    return FileResponse(os.path.join(WEB, "join.html"), headers={"Cache-Control": "no-cache"})
+    return _join_html()
 
 
 # Clean link to the admin view. The page itself reads the #admin hash.
