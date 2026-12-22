@@ -1032,6 +1032,36 @@ def api_admin_payout_now(astrologer_id: str, request: Request):
     return store.complete_payout_now(payout_id, external, method)
 
 
+class ManualPayoutIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    external_id: str = Field(min_length=1, max_length=120)
+    method: str = Field(default="paypal_manual", max_length=40)
+    note: str = Field(default="", max_length=500)
+    expected_cents: int | None = Field(default=None, ge=0)
+
+
+_MANUAL_PAYOUT_ERRORS = {
+    "nothing_to_pay": "This astrologer has no unpaid earnings.",
+    "payout_in_progress": "A payout for this astrologer is in progress. Please refresh and try again.",
+    "demo_no_payout": "The review demo has no payouts.",
+    "not_found": "Astrologer not found.",
+}
+
+
+@router.post("/api/connect/admin/astrologers/{astrologer_id}/record-manual-payout")
+def api_admin_record_manual_payout(astrologer_id: str, body: ManualPayoutIn, request: Request):
+    """Admin: record a payout already sent outside Drishti (e.g. manual PayPal) and mark those earnings paid.
+
+    Moves no money. Idempotent on external_id. expected_cents (optional) must match the unpaid balance.
+    """
+    _admin(request)
+    try:
+        return store.record_manual_payout(astrologer_id, body.external_id, body.method, body.note, body.expected_cents)
+    except store.ConnectError as e:
+        detail = {"error": e.code, "message": _MANUAL_PAYOUT_ERRORS.get(e.code, e.message or e.code), **e.extra}
+        raise HTTPException(e.status, detail) from e
+
+
 def _plan_return_urls(public: str, return_to: str) -> tuple[str, str]:
     """(success, cancel) for Checkout, and cancel for the billing portal. /join returns to /join."""
     if return_to == "join":
