@@ -582,6 +582,10 @@ body.answer-open #rateCard{display:none}
 .hours-ranges .sub{padding-top:10px}
 .hours-add{align-self:flex-start;min-height:40px}
 .hours-preview{color:var(--muted);font-size:14px;margin:10px 0}
+.hours-status{font-size:14px;margin:0 0 8px;min-height:1.2em}
+.hours-status.ok{color:var(--good);font-weight:700}
+.hours-status.bad{color:var(--bad);font-weight:700}
+.hours-card #hoursSave{width:100%;margin-top:4px}
 .connect-packs .btn.pack{flex:1;min-height:44px;padding:0 8px;background:var(--surface);color:var(--ink);border:1.5px solid var(--line-strong);border-radius:999px;font-weight:700}
 .connect-packs .btn.pack.suggest{border-color:var(--primary);color:var(--primary);background:var(--primary-tint)}
 .wallet-card .wallet-bal{display:block;font-size:22px;line-height:1.2;letter-spacing:-.02em;margin-top:2px}
@@ -913,7 +917,7 @@ window.GITA_VERSES = window.__GITA_INJECTED__ || null;
 <div id="root"></div>
 <div id="sheet" class="sheet-bg" hidden></div>
 <div id="toast" class="toast" role="status" hidden></div>
-<script src="birthpicker.js?v=drishti-v67"></script>
+<script src="birthpicker.js?v=drishti-v68"></script>
 <script>
 'use strict';
 // ------------------------------------------------------------------ config
@@ -3340,7 +3344,7 @@ window.shareGitaCard = () => shareCard('gita');
   maybeShowRate();
 })();
 </script>
-<script src="hours-editor.js?v=drishti-v67"></script>
-<script src="connect.js?v=drishti-v67"></script>
+<script src="hours-editor.js?v=drishti-v68"></script>
+<script src="connect.js?v=drishti-v68"></script>
 </body>
 </html>

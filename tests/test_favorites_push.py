@@ -299,10 +299,12 @@ def test_web_pieces_are_wired():
                    "/api/connect/astro/hours", "hoursMount"):
         assert needle in js, needle
     page = read("index.html")
-    assert '<script src="hours-editor.js?v=drishti-v67">' in page and ".connect-row.offline" in page
+    assert '<script src="hours-editor.js?v=drishti-v68">' in page and ".connect-row.offline" in page
     assert "'/hours-editor.js'" in read("sw.js")
     editor = read("hours-editor.js")
     assert "Copy Monday to Tue–Fri" in editor and "Asia/Kolkata" in editor
+    assert "hoursStatus" in editor and "readDom" in editor and "Hours saved" in editor
+    assert "Overnight hours such as 1:00 PM" in editor
     privacy = read("privacy.html")
     assert "push token" in privacy and "favourites" in privacy and "Firebase Cloud Messaging" in privacy
 
