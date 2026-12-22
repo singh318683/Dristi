@@ -1013,9 +1013,13 @@ def test_saved_account_is_not_ready_until_transfers_are_active(client, monkeypat
     assert ready["payouts_ready"] is True
 
     sent = []
-    monkeypatch.setattr(store, "payout_candidates", lambda moment=None: [
-        {"astrologer_id": astro_id, "stripe_account": "acct_saved", "amount_cents": 500},
-    ])
+    with db.connect() as con:
+        store.ensure(con)
+        con.execute("update ac_astrologer set payout_method='stripe', stripe_account=? where id=?", ("acct_saved", astro_id))
+        con.execute(
+            """insert into ac_earning(session_id, astrologer_id, amount_cents, platform_cents, fee_cents, available_at)
+               values(?,?,?,?,?,?)""",
+            ("ses_stripe_ready", astro_id, 500, 26, 0, "2020-01-01T00:00:00+00:00"))
     monkeypatch.setattr(connect_stripe, "create_transfer", lambda *args: sent.append(args) or {"id": "tr_ready"})
     state["status"] = "pending"
     held = client.get("/api/cron/connect-payouts", headers={"Authorization": "Bearer cron-secret"})
@@ -1098,8 +1102,13 @@ def test_paypal_email_is_private_and_the_weekly_payout_is_sent_once(client, monk
         assert item["receiver"] == "n@gmail.com"
         assert item["amount"] == {"value": "5.00", "currency": "USD"}
         assert item["note"] == "Drishti weekly earnings"
-        assert json["sender_batch_header"]["sender_batch_id"] == store.payout_batch_id(astro_id)
-        return Res({"batch_header": {"payout_batch_id": "BATCH1", "batch_status": "PENDING"}})
+        batch_key = json["sender_batch_header"]["sender_batch_id"]
+        assert batch_key.startswith("cron-" + astro_id + "-")
+        assert batch_key != store.payout_batch_id(astro_id)
+        return Res({
+            "batch_header": {"payout_batch_id": "BATCH1", "batch_status": "SUCCESS"},
+            "items": [{"transaction_status": "SUCCESS"}],
+        })
 
     monkeypatch.setattr(connect_paypal.httpx, "post", post)
     first = client.get("/api/cron/connect-payouts", headers={"Authorization": "Bearer cron-secret"})
@@ -1110,15 +1119,30 @@ def test_paypal_email_is_private_and_the_weekly_payout_is_sent_once(client, monk
     assert sum(1 for url in calls if url.endswith("/v1/payments/payouts")) == 1
     with db.connect() as con:
         store.ensure(con)
-        con.execute("update ac_earning set payout_id=null where session_id=?", ("ses_pay",))
-        con.execute("delete from ac_payout where astrologer_id=?", (astro_id,))
+        payout_id = con.execute("select payout_id from ac_earning where session_id=?", ("ses_pay",)).fetchone()[0]
+        con.execute("update ac_earning set payout_id=? where session_id=?", (payout_id, "ses_pay"))
+        con.execute(
+            "update ac_payout set status='sending', paypal_batch='', paypal_status='', paypal_item_status='' where id=?",
+            (payout_id,))
 
     def duplicate(url, data=None, json=None, auth=None, headers=None, timeout=None):
         if url.endswith("/v1/oauth2/token"):
             return Res({"access_token": "tok"})
-        return Res({"details": [{"field": "SENDER_BATCH_ID", "issue": "Batch with given sender_batch_id already exists"}]}, 400)
+        return Res({
+            "details": [{"field": "SENDER_BATCH_ID", "issue": "Batch with given sender_batch_id already exists"}],
+            "links": [{"href": "https://api-m.sandbox.paypal.com/v1/payments/payouts/BATCH1", "rel": "self"}],
+        }, 400)
+
+    def get_batch(url, headers=None, timeout=None):
+        if url.endswith("/v1/oauth2/token"):
+            return Res({"access_token": "tok"})
+        return Res({
+            "batch_header": {"payout_batch_id": "BATCH1", "batch_status": "SUCCESS"},
+            "items": [{"transaction_status": "SUCCESS"}],
+        })
 
     monkeypatch.setattr(connect_paypal.httpx, "post", duplicate)
+    monkeypatch.setattr(connect_paypal.httpx, "get", get_batch)
     replay = client.get("/api/cron/connect-payouts", headers={"Authorization": "Bearer cron-secret"})
     assert replay.status_code == 200 and replay.json()["payouts"][0]["provider"] == "paypal"
     third = client.get("/api/cron/connect-payouts", headers={"Authorization": "Bearer cron-secret"})

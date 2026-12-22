@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import hmac
+import logging
 import os
 import secrets
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 import connect_livekit
@@ -16,6 +18,8 @@ import connect_stripe
 import db
 import alerts
 import push
+
+log = logging.getLogger("drishti.connect")
 
 APP_SHELLS = ("ios", "android")
 # Server-to-server and admin calls carry no app shell header. They are never
@@ -1157,6 +1161,142 @@ def api_portal(request: Request, return_to: Literal["app", "join"] = "app"):
     return {"url": session.get("url") or ""}
 
 
+def _paypal_keep_claim(err: connect_paypal.PayPalError) -> bool:
+    """Keep the claim when PayPal may already have accepted the batch."""
+    if err.duplicate:
+        return True
+    if err.code == "paypal_unavailable":
+        return True
+    return int(err.status_code or 0) >= 500
+
+
+def _payout_error(claim: dict, code: str, message: str, status_code: int = 0, paypal_name: str = "") -> dict:
+    return {
+        "astrologer_id": claim.get("astrologer_id") or "",
+        "payout_id": claim.get("payout_id") or "",
+        "provider": claim.get("method") or "",
+        "error": code,
+        "message": message,
+        "status_code": int(status_code or 0),
+        "paypal_name": paypal_name or "",
+        "amount_cents": int(claim.get("amount_cents") or 0),
+    }
+
+
+def _alert_payout_failures(errors: list[dict]) -> None:
+    if not errors:
+        return
+    lines = ["Weekly payout cron reported failures.", ""]
+    for item in errors:
+        log.warning(
+            "weekly payout failed astrologer=%s payout=%s provider=%s error=%s status=%s paypal=%s",
+            item.get("astrologer_id"), item.get("payout_id"), item.get("provider"),
+            item.get("error"), item.get("status_code"), item.get("paypal_name"))
+        lines.append(
+            (item.get("astrologer_id") or "(unknown)") + " " + (item.get("payout_id") or "")
+            + " " + (item.get("error") or "") + " " + (item.get("message") or "")
+        )
+    alerts.send("Drishti weekly payout failed", "\n".join(lines) + "\n")
+
+
+def _reconcile_paypal_claim(claim: dict, sent: list, errors: list) -> None:
+    batch_id = (claim.get("paypal_batch") or "").strip()
+    if not batch_id:
+        return
+    try:
+        info = connect_paypal.get_payout(batch_id)
+    except connect_paypal.PayPalError as err:
+        errors.append(_payout_error(
+            claim, err.code, "PayPal payout status could not be checked.",
+            err.status_code, err.paypal_name))
+        return
+    applied = store.apply_paypal_payout_status(
+        claim["payout_id"], info.get("batch_id") or batch_id,
+        info.get("status") or "", info.get("item_status") or "")
+    status = applied.get("status") or ""
+    if status == "paid":
+        sent.append(applied)
+        return
+    if status == "failed":
+        errors.append(_payout_error(
+            claim, "paypal_item_failed",
+            "PayPal payout item failed or was returned (" + (info.get("item_status") or info.get("status") or "failed") + "). Earnings were released."))
+        return
+    if status == "unclaimed":
+        errors.append(_payout_error(
+            claim, "paypal_unclaimed",
+            "PayPal payout is unclaimed and is not treated as permanently paid."))
+        sent.append(applied)
+        return
+    sent.append(applied)
+
+
+def _send_paypal_claim(claim: dict, sent: list, errors: list) -> None:
+    payout_id = claim["payout_id"]
+    try:
+        paid = connect_paypal.send_payout(claim["paypal_email"], claim["amount_cents"], payout_id)
+        batch_id = paid.get("batch_id") or ""
+        batch_status = paid.get("status") or ""
+        item_status = paid.get("item_status") or ""
+    except connect_paypal.PayPalError as err:
+        if err.duplicate:
+            batch_id = err.batch_id or claim.get("paypal_batch") or ""
+            if not batch_id:
+                errors.append(_payout_error(
+                    claim, "paypal_duplicate",
+                    "PayPal reported a duplicate sender_batch_id and no batch id was available to reconcile.",
+                    err.status_code, err.paypal_name))
+                return
+            store.record_weekly_submit(payout_id, batch_id, "paypal", "PENDING", "")
+            claim = dict(claim)
+            claim["paypal_batch"] = batch_id
+            _reconcile_paypal_claim(claim, sent, errors)
+            return
+        if _paypal_keep_claim(err):
+            errors.append(_payout_error(
+                claim, err.code,
+                "PayPal did not confirm the payout (" + (err.paypal_name or err.code) + "). The claim was kept for retry.",
+                err.status_code, err.paypal_name))
+            return
+        store.fail_weekly_payout(payout_id, err.code, err.paypal_name, "")
+        errors.append(_payout_error(
+            claim, err.code,
+            "PayPal did not accept the payout (" + (err.paypal_name or err.code) + "). Earnings were released.",
+            err.status_code, err.paypal_name))
+        return
+    if not batch_id:
+        store.fail_weekly_payout(payout_id, "paypal_rejected")
+        errors.append(_payout_error(claim, "paypal_rejected", "PayPal returned no payout batch id. Earnings were released."))
+        return
+    store.record_weekly_submit(payout_id, batch_id, "paypal", batch_status, item_status)
+    claim = dict(claim)
+    claim["paypal_batch"] = batch_id
+    kind = store.classify_paypal_status(batch_status, item_status)
+    if kind == "paid" and (item_status or "").upper() == "SUCCESS":
+        sent.append(store.complete_weekly_payout(payout_id, batch_id, "paypal", batch_status, item_status))
+        return
+    _reconcile_paypal_claim(claim, sent, errors)
+
+
+def _send_stripe_claim(claim: dict, stripe_key: str, sent: list, errors: list) -> None:
+    payout_id = claim["payout_id"]
+    try:
+        transfer = connect_stripe.create_transfer(
+            stripe_key, claim["amount_cents"], claim["stripe_account"], payout_id)
+        external = transfer.get("id") or ""
+    except connect_stripe.StripeError as err:
+        store.fail_weekly_payout(payout_id, getattr(err, "code", "") or "stripe_rejected")
+        errors.append(_payout_error(
+            claim, getattr(err, "code", "") or "stripe_rejected",
+            "Stripe did not accept the transfer. Earnings were released."))
+        return
+    if not external:
+        store.fail_weekly_payout(payout_id, "stripe_rejected")
+        errors.append(_payout_error(claim, "stripe_rejected", "Stripe returned no transfer id. Earnings were released."))
+        return
+    sent.append(store.complete_weekly_payout(payout_id, external, "stripe"))
+
+
 @router.get("/api/cron/connect-payouts")
 def api_cron(request: Request):
     secret = (os.environ.get("CRON_SECRET") or "").strip()
@@ -1171,30 +1311,47 @@ def api_cron(request: Request):
     if not stripe_key and not paypal_on:
         return {"ok": True, "skipped": "payouts_not_configured"}
     sent = []
+    errors = []
+    seen = set()
+    for claim in store.list_open_weekly_payouts():
+        seen.add(claim["payout_id"])
+        if claim.get("method") == "paypal" or claim.get("paypal_batch"):
+            if not paypal_on:
+                continue
+            if claim.get("paypal_batch"):
+                _reconcile_paypal_claim(claim, sent, errors)
+            else:
+                _send_paypal_claim(claim, sent, errors)
+        else:
+            if not stripe_key or not claim.get("stripe_account"):
+                continue
+            if claim.get("stripe_transfer"):
+                sent.append(store.complete_weekly_payout(claim["payout_id"], claim["stripe_transfer"], "stripe"))
+                continue
+            if not _payouts_ready(stripe_key, claim["stripe_account"]):
+                continue
+            _send_stripe_claim(claim, stripe_key, sent, errors)
     for row in store.payout_candidates():
         if row.get("method") == "paypal":
             if not paypal_on:
                 continue
-            batch_key = store.payout_batch_id(row["astrologer_id"])
-            try:
-                paid = connect_paypal.send_payout(row["paypal_email"], row["amount_cents"], batch_key)
-                external = paid.get("batch_id") or ""
-            except connect_paypal.PayPalError as err:
-                if not err.duplicate:
-                    continue
-                external = batch_key
-            if not external:
-                continue
-            marked = store.mark_payout(row["astrologer_id"], row["amount_cents"], external, provider="paypal")
         else:
             if not stripe_key or not row.get("stripe_account"):
                 continue
             if not _payouts_ready(stripe_key, row["stripe_account"]):
                 continue
-            try:
-                transfer = connect_stripe.create_transfer(stripe_key, row["amount_cents"], row["stripe_account"], "transfer-" + row["astrologer_id"])
-            except connect_stripe.StripeError:
-                continue
-            marked = store.mark_payout(row["astrologer_id"], row["amount_cents"], transfer.get("id") or "")
-        sent.append(marked)
+        try:
+            claim = store.claim_weekly_payout(row["astrologer_id"])
+        except store.ConnectError:
+            continue
+        if not claim or claim["payout_id"] in seen:
+            continue
+        seen.add(claim["payout_id"])
+        if claim.get("method") == "paypal":
+            _send_paypal_claim(claim, sent, errors)
+        else:
+            _send_stripe_claim(claim, stripe_key, sent, errors)
+    if errors:
+        _alert_payout_failures(errors)
+        return JSONResponse({"ok": False, "payouts": sent, "errors": errors}, status_code=502)
     return {"ok": True, "payouts": sent}

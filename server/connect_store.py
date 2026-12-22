@@ -242,6 +242,8 @@ def ensure(con) -> None:
     _add_column(con, "ac_payout", "paypal_batch", "paypal_batch text not null default ''")
     _add_column(con, "ac_payout", "manual_method", "manual_method text not null default ''")
     _add_column(con, "ac_payout", "note", "note text not null default ''")
+    _add_column(con, "ac_payout", "paypal_status", "paypal_status text not null default ''")
+    _add_column(con, "ac_payout", "paypal_item_status", "paypal_item_status text not null default ''")
     _add_column(con, "ac_session", "resume_online", "resume_online int not null default 0")
     _add_column(con, "ac_payment", "refunded_cents", "refunded_cents int not null default 0")
     _add_column(con, "ac_wallet", "demo_cents", "demo_cents int not null default 0")
@@ -1398,8 +1400,7 @@ def reserve_payout_now(astrologer_id: str) -> dict:
             con.execute("select id from ac_astrologer where id=? for update", (astrologer_id,))
         method, paypal_email, stripe_account = _payout_now_method(con, astrologer_id)
         # Earnings claimed by a Pay now that is still being sent are left alone.
-        pending = con.execute(
-            "select id from ac_payout where astrologer_id=? and status='sending'", (astrologer_id,)).fetchone()
+        pending = _open_payout_row(con, astrologer_id)
         if pending:
             raise ConnectError("payout_in_progress", 409, "Another Pay now for this astrologer is still being sent.")
         rows = con.execute(
@@ -1497,8 +1498,7 @@ def record_manual_payout(astrologer_id: str, external_id: str, method: str = "pa
             return {"id": payout_id, "astrologer_id": astrologer_id, "amount_cents": cents,
                     "amount_label": money.money_label(cents), "method": method, "external_id": external_id,
                     "count": int(count), "created": False, "duplicate": True, "unpaid_cents": int(unpaid or 0)}
-        pending = con.execute(
-            "select id from ac_payout where astrologer_id=? and status='sending'", (astrologer_id,)).fetchone()
+        pending = _open_payout_row(con, astrologer_id)
         if pending:
             raise ConnectError("payout_in_progress", 409, "A Pay now for this astrologer is still being sent.")
         rows = con.execute(
@@ -2896,9 +2896,62 @@ def set_payout_method(astrologer_id: str, method: str, paypal_email: str = "", c
     return {"payout_method": method, "payout_mask": mask_email(email) if method == "paypal" else ""}
 
 
+OPEN_PAYOUT_STATUSES = ("sending", "pending", "unclaimed")
+WEEKLY_PAYOUT_PREFIX = "cron-"
+_FAILED_PAYPAL_ITEMS = frozenset({"FAILED", "DENIED", "BLOCKED", "RETURNED", "REFUNDED", "REVERSED"})
+_FAILED_PAYPAL_BATCHES = frozenset({"DENIED", "CANCELED", "CANCELLED"})
+
+
 def payout_batch_id(astrologer_id: str, moment: datetime | None = None) -> str:
+    """Legacy ISO-week key. Weekly cron now uses the persisted ac_payout.id instead."""
     moment = moment or now()
     return "drishti-" + astrologer_id + "-" + moment.strftime("%G-W%V")
+
+
+def _changed(cur) -> int:
+    return int(getattr(cur, "rowcount", 1) or 0)
+
+
+def _lock_astrologer(con, astrologer_id: str) -> None:
+    if con.dialect == "postgres":
+        con.execute("select id from ac_astrologer where id=? for update", (astrologer_id,))
+
+
+def _open_payout_row(con, astrologer_id: str):
+    return con.execute(
+        "select id from ac_payout where astrologer_id=? and status in ('sending','pending','unclaimed')",
+        (astrologer_id,)).fetchone()
+
+
+def _ledger_posted(con, tx_id: str) -> bool:
+    row = con.execute("select count(*) from ac_ledger where tx_id=?", (tx_id,)).fetchone()
+    return int(row[0] or 0) > 0
+
+
+def classify_paypal_status(batch_status: str, item_status: str) -> str:
+    """Map PayPal batch/item status to paid, pending, unclaimed, or failed."""
+    item = (item_status or "").strip().upper()
+    batch = (batch_status or "").strip().upper()
+    if item in _FAILED_PAYPAL_ITEMS or batch in _FAILED_PAYPAL_BATCHES:
+        return "failed"
+    if item == "UNCLAIMED":
+        return "unclaimed"
+    if item == "SUCCESS" or (batch == "SUCCESS" and item in ("", "SUCCESS")):
+        return "paid"
+    return "pending"
+
+
+def _weekly_payout_dict(payout_id: str, astrologer_id: str, amount_cents: int, status: str,
+                        provider: str, external_id: str, created: bool = True) -> dict:
+    return {
+        "id": payout_id,
+        "astrologer_id": astrologer_id,
+        "status": status,
+        "amount_cents": int(amount_cents),
+        "created": created,
+        "provider": provider,
+        "external_id": external_id or "",
+    }
 
 
 def payout_candidates(moment: datetime | None = None) -> list[dict]:
@@ -2960,6 +3013,229 @@ def mark_payout(astrologer_id: str, amount_cents: int, transfer_id: str, moment:
             ("cash:paypal" if paypal else "cash:stripe", 0, amount_cents),
         ], "payout", payout_id)
     return {"id": payout_id, "status": "paid", "amount_cents": amount_cents, "created": prior is None, "provider": provider}
+
+
+def claim_weekly_payout(astrologer_id: str, moment: datetime | None = None) -> dict | None:
+    """Atomically claim eligible weekly earnings and persist a payout row before PayPal/Stripe.
+
+    Returns None when another worker already claimed the earnings, an open payout exists,
+    or the unpaid available balance is under $1. The persisted payout id is the PayPal
+    sender_batch_id, so retries reuse the same id and a later same-week payout gets a new one.
+    """
+    astrologer_id = (astrologer_id or "").strip()
+    if not astrologer_id or astrologer_id == connect_demo.DEMO_ID:
+        return None
+    moment = moment or now()
+    with db.connect() as con:
+        ensure(con)
+        _lock_astrologer(con, astrologer_id)
+        if _open_payout_row(con, astrologer_id):
+            return None
+        info = con.execute(
+            """select coalesce(payout_method, ''), coalesce(paypal_email, ''), coalesce(stripe_account, '')
+               from ac_astrologer where id=?""",
+            (astrologer_id,)).fetchone()
+        if not info:
+            return None
+        method = info[0] or ("stripe" if info[2] else "")
+        paypal_email = info[1] or ""
+        stripe_account = info[2] or ""
+        if method == "paypal" and not paypal_email:
+            return None
+        if method == "stripe" and not stripe_account:
+            return None
+        if method not in ("paypal", "stripe"):
+            return None
+        rows = con.execute(
+            """select session_id, amount_cents from ac_earning
+               where astrologer_id=? and payout_id is null and available_at<=? and amount_cents>0""",
+            (astrologer_id, _iso(moment))).fetchall()
+        ids = [r[0] for r in rows]
+        cents = sum(int(r[1] or 0) for r in rows)
+        if not ids or cents < 100:
+            return None
+        payout_id = WEEKLY_PAYOUT_PREFIX + astrologer_id + "-" + secrets.token_hex(8)
+        claimed = 0
+        for sid in ids:
+            cur = con.execute(
+                "update ac_earning set payout_id=? where session_id=? and payout_id is null",
+                (payout_id, sid))
+            claimed += _changed(cur)
+        if claimed != len(ids):
+            raise ConnectError("payout_in_progress", 409, "These earnings changed while paying.")
+        con.execute(
+            """insert into ac_payout(id, astrologer_id, amount_cents, stripe_transfer, paypal_batch, status, created,
+                                    paypal_status, paypal_item_status)
+               values(?,?,?,'','','sending',?,'','')""",
+            (payout_id, astrologer_id, cents, _iso(moment)))
+    return {
+        "payout_id": payout_id,
+        "astrologer_id": astrologer_id,
+        "amount_cents": cents,
+        "method": method,
+        "paypal_email": paypal_email,
+        "stripe_account": stripe_account,
+        "count": len(ids),
+        "status": "sending",
+        "paypal_batch": "",
+        "stripe_transfer": "",
+    }
+
+
+def claim_weekly_payouts(moment: datetime | None = None) -> list[dict]:
+    claimed = []
+    for row in payout_candidates(moment):
+        try:
+            got = claim_weekly_payout(row["astrologer_id"], moment)
+        except ConnectError:
+            continue
+        if got:
+            claimed.append(got)
+    return claimed
+
+
+def list_open_weekly_payouts() -> list[dict]:
+    """Weekly cron payouts that still need a send retry or PayPal reconciliation."""
+    with db.connect() as con:
+        ensure(con)
+        rows = con.execute(
+            """select p.id, p.astrologer_id, p.amount_cents, p.status, coalesce(p.paypal_batch, ''),
+                      coalesce(p.stripe_transfer, ''), coalesce(p.paypal_status, ''), coalesce(p.paypal_item_status, ''),
+                      coalesce(a.payout_method, ''), coalesce(a.paypal_email, ''), coalesce(a.stripe_account, '')
+               from ac_payout p join ac_astrologer a on a.id=p.astrologer_id
+               where p.id like ? and p.status in ('sending','pending','unclaimed')
+               order by p.created""",
+            (WEEKLY_PAYOUT_PREFIX + "%",)).fetchall()
+    out = []
+    for row in rows:
+        method = row[8] or ("paypal" if row[4] else ("stripe" if row[10] else ""))
+        if row[4]:
+            method = "paypal"
+        elif row[5]:
+            method = "stripe"
+        out.append({
+            "payout_id": row[0],
+            "astrologer_id": row[1],
+            "amount_cents": int(row[2] or 0),
+            "status": row[3],
+            "paypal_batch": row[4],
+            "stripe_transfer": row[5],
+            "paypal_status": row[6],
+            "paypal_item_status": row[7],
+            "method": method,
+            "paypal_email": row[9],
+            "stripe_account": row[10],
+        })
+    return out
+
+
+def record_weekly_submit(payout_id: str, external_id: str, provider: str,
+                         paypal_status: str = "", item_status: str = "") -> dict:
+    """Store the provider id after PayPal/Stripe accepts the payout. Does not mark paid."""
+    paypal = provider == "paypal"
+    with db.connect() as con:
+        ensure(con)
+        row = con.execute(
+            "select astrologer_id, amount_cents, status from ac_payout where id=?", (payout_id,)).fetchone()
+        if not row:
+            raise ConnectError("not_found", 404)
+        astrologer_id, cents, status = row[0], int(row[1]), row[2]
+        if status == "paid":
+            return _weekly_payout_dict(payout_id, astrologer_id, cents, "paid", provider, external_id, created=False)
+        next_status = "pending" if paypal else "sending"
+        if paypal:
+            con.execute(
+                """update ac_payout set paypal_batch=?, paypal_status=?, paypal_item_status=?, status=?
+                   where id=? and status in ('sending','pending','unclaimed')""",
+                (external_id, paypal_status or "", item_status or "", next_status, payout_id))
+        else:
+            con.execute(
+                "update ac_payout set stripe_transfer=? where id=? and status='sending'",
+                (external_id, payout_id))
+    return _weekly_payout_dict(payout_id, astrologer_id, cents, next_status if paypal else status, provider, external_id)
+
+
+def complete_weekly_payout(payout_id: str, external_id: str, provider: str,
+                           paypal_status: str = "", item_status: str = "") -> dict:
+    """Mark a claimed weekly payout paid and post the ledger once."""
+    paypal = provider == "paypal"
+    with db.connect() as con:
+        ensure(con)
+        row = con.execute(
+            "select astrologer_id, amount_cents, status from ac_payout where id=?", (payout_id,)).fetchone()
+        if not row:
+            raise ConnectError("not_found", 404)
+        astrologer_id, cents, status = row[0], int(row[1]), row[2]
+        if status != "paid":
+            con.execute(
+                """update ac_payout set status='paid', stripe_transfer=?, paypal_batch=?,
+                          paypal_status=?, paypal_item_status=? where id=?""",
+                ("" if paypal else external_id, external_id if paypal else "",
+                 paypal_status or ("SUCCESS" if paypal else ""), item_status or ("SUCCESS" if paypal else ""),
+                 payout_id))
+            if not _ledger_posted(con, "payout-" + payout_id):
+                _post(con, "payout-" + payout_id, [
+                    (f"payable:{astrologer_id}", cents, 0),
+                    ("cash:paypal" if paypal else "cash:stripe", 0, cents),
+                ], "payout", payout_id)
+        count = con.execute("select count(*) from ac_earning where payout_id=?", (payout_id,)).fetchone()[0]
+    out = _weekly_payout_dict(payout_id, astrologer_id, cents, "paid", provider, external_id, created=status != "paid")
+    out["count"] = int(count)
+    return out
+
+
+def fail_weekly_payout(payout_id: str, reason: str = "", paypal_status: str = "", item_status: str = "") -> dict:
+    """Release claimed earnings after a definite PayPal/Stripe failure so they can be paid later."""
+    with db.connect() as con:
+        ensure(con)
+        row = con.execute(
+            """select p.astrologer_id, p.amount_cents, p.status, coalesce(p.paypal_batch, ''), coalesce(p.stripe_transfer, ''),
+                      coalesce(a.payout_method, '')
+               from ac_payout p join ac_astrologer a on a.id=p.astrologer_id
+               where p.id=?""",
+            (payout_id,)).fetchone()
+        if not row:
+            raise ConnectError("not_found", 404)
+        astrologer_id, cents, status = row[0], int(row[1]), row[2]
+        paypal = (row[5] == "paypal") or bool(row[3])
+        provider = "paypal" if paypal else "stripe"
+        external = row[3] or row[4]
+        if status == "failed":
+            return _weekly_payout_dict(payout_id, astrologer_id, cents, "failed", provider, external, created=False)
+        if status == "paid" and _ledger_posted(con, "payout-" + payout_id) and not _ledger_posted(con, "payout-reverse-" + payout_id):
+            _post(con, "payout-reverse-" + payout_id, [
+                (f"payable:{astrologer_id}", 0, cents),
+                ("cash:paypal" if paypal else "cash:stripe", cents, 0),
+            ], "payout_reversal", payout_id)
+        con.execute("update ac_earning set payout_id=null where payout_id=?", (payout_id,))
+        con.execute(
+            """update ac_payout set status='failed', paypal_status=?, paypal_item_status=?, note=?
+               where id=?""",
+            (paypal_status or "", item_status or "", (reason or "")[:500], payout_id))
+    return _weekly_payout_dict(payout_id, astrologer_id, cents, "failed", provider, external, created=False)
+
+
+def apply_paypal_payout_status(payout_id: str, batch_id: str, batch_status: str, item_status: str) -> dict:
+    """Reconcile a submitted PayPal batch. Failed/returned items are released; unclaimed stays open."""
+    kind = classify_paypal_status(batch_status, item_status)
+    if kind == "paid":
+        return complete_weekly_payout(payout_id, batch_id, "paypal", batch_status, item_status)
+    if kind == "failed":
+        return fail_weekly_payout(payout_id, "paypal_" + (item_status or batch_status or "failed").lower(),
+                                  batch_status, item_status)
+    with db.connect() as con:
+        ensure(con)
+        row = con.execute(
+            "select astrologer_id, amount_cents, status from ac_payout where id=?", (payout_id,)).fetchone()
+        if not row:
+            raise ConnectError("not_found", 404)
+        if row[2] != "paid":
+            con.execute(
+                """update ac_payout set status=?, paypal_batch=?, paypal_status=?, paypal_item_status=?
+                   where id=? and status in ('sending','pending','unclaimed')""",
+                (kind, batch_id, batch_status or "", item_status or "", payout_id))
+        astrologer_id, cents = row[0], int(row[1])
+    return _weekly_payout_dict(payout_id, astrologer_id, cents, kind, "paypal", batch_id, created=False)
 
 
 def incoming(astrologer_id: str) -> list[dict]:
