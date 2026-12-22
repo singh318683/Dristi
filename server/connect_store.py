@@ -219,6 +219,8 @@ def ensure(con) -> None:
     _add_column(con, "ac_astrologer", "payout_method", "payout_method text not null default ''")
     _add_column(con, "ac_astrologer", "paypal_email", "paypal_email text not null default ''")
     _add_column(con, "ac_payout", "paypal_batch", "paypal_batch text not null default ''")
+    _add_column(con, "ac_payout", "manual_method", "manual_method text not null default ''")
+    _add_column(con, "ac_payout", "note", "note text not null default ''")
     _add_column(con, "ac_session", "resume_online", "resume_online int not null default 0")
     _add_column(con, "ac_payment", "refunded_cents", "refunded_cents int not null default 0")
     _add_column(con, "ac_wallet", "demo_cents", "demo_cents int not null default 0")
@@ -1414,6 +1416,92 @@ def complete_payout_now(payout_id: str, external_id: str, provider: str) -> dict
         count = con.execute("select count(*) from ac_earning where payout_id=?", (payout_id,)).fetchone()[0]
     return {"id": payout_id, "amount_cents": cents, "amount_label": money.money_label(cents),
             "method": provider, "external_id": external_id, "count": int(count)}
+
+
+MANUAL_PAYOUT_METHODS = ("paypal_manual", "stripe_manual", "bank_manual", "other_manual")
+
+
+def record_manual_payout(astrologer_id: str, external_id: str, method: str = "paypal_manual",
+                         note: str = "", expected_cents: int | None = None) -> dict:
+    """Record a payout the admin already sent outside Drishti (for example a manual PayPal payment).
+
+    No money is moved. Every unpaid earning of this astrologer (payout_id IS NULL, amount > 0,
+    including ones still inside the 7-day hold, exactly like Pay now) is claimed by a
+    'manual-<external_id>' payout, so the Monday cron and Pay now skip them.
+
+    Idempotent on external_id: repeating the same external_id for the same astrologer returns
+    the earlier record and changes nothing. expected_cents, when given, must equal the current
+    unpaid balance or nothing is recorded.
+    """
+    astrologer_id = (astrologer_id or "").strip()
+    external_id = (external_id or "").strip()
+    method = (method or "paypal_manual").strip()
+    note = (note or "").strip()[:500]
+    if not external_id or len(external_id) > 120 or not all(ch.isalnum() or ch in "-_." for ch in external_id):
+        raise ConnectError("bad_external_id", 400, "external_id is required (letters, digits, - _ . only).")
+    if method not in MANUAL_PAYOUT_METHODS:
+        raise ConnectError("bad_method", 400, "method must be one of: " + ", ".join(MANUAL_PAYOUT_METHODS))
+    if expected_cents is not None and (isinstance(expected_cents, bool) or int(expected_cents) < 0):
+        raise ConnectError("bad_expected_cents", 400, "expected_cents must be a non-negative integer.")
+    if astrologer_id == connect_demo.DEMO_ID:
+        raise ConnectError("demo_no_payout", 400, "The review demo has no payouts.")
+    payout_id = "manual-" + external_id
+    paypal = method != "stripe_manual"
+    moment = now()
+    with db.connect() as con:
+        ensure(con)
+        if con.dialect == "postgres":
+            con.execute("select id from ac_astrologer where id=? for update", (astrologer_id,))
+        if not con.execute("select id from ac_astrologer where id=?", (astrologer_id,)).fetchone():
+            raise ConnectError("not_found", 404, "Astrologer not found.")
+        prior = con.execute(
+            "select astrologer_id, amount_cents, status from ac_payout where id=?", (payout_id,)).fetchone()
+        if prior:
+            if prior[0] != astrologer_id:
+                raise ConnectError("external_id_used", 409, "This external_id is already recorded for another astrologer.")
+            count = con.execute("select count(*) from ac_earning where payout_id=?", (payout_id,)).fetchone()[0]
+            unpaid = con.execute(
+                "select coalesce(sum(amount_cents), 0) from ac_earning where astrologer_id=? and payout_id is null and amount_cents>0",
+                (astrologer_id,)).fetchone()[0]
+            cents = int(prior[1])
+            return {"id": payout_id, "astrologer_id": astrologer_id, "amount_cents": cents,
+                    "amount_label": money.money_label(cents), "method": method, "external_id": external_id,
+                    "count": int(count), "created": False, "duplicate": True, "unpaid_cents": int(unpaid or 0)}
+        pending = con.execute(
+            "select id from ac_payout where astrologer_id=? and status='sending'", (astrologer_id,)).fetchone()
+        if pending:
+            raise ConnectError("payout_in_progress", 409, "A Pay now for this astrologer is still being sent.")
+        rows = con.execute(
+            "select session_id, amount_cents from ac_earning where astrologer_id=? and payout_id is null and amount_cents>0",
+            (astrologer_id,)).fetchall()
+        ids = [r[0] for r in rows]
+        cents = sum(int(r[1] or 0) for r in rows)
+        if expected_cents is not None and int(expected_cents) != cents:
+            err = ConnectError("expected_cents_mismatch", 409,
+                               f"Unpaid balance is {cents} cents, not {int(expected_cents)}. Nothing was recorded.")
+            err.extra = {"unpaid_cents": cents}
+            raise err
+        if not ids or cents <= 0:
+            raise ConnectError("nothing_to_pay", 400, "This astrologer has no unpaid earnings.")
+        claimed = 0
+        for sid in ids:
+            cur = con.execute(
+                "update ac_earning set payout_id=? where session_id=? and payout_id is null", (payout_id, sid))
+            claimed += int(getattr(cur, "rowcount", 1) or 0)
+        if claimed != len(ids):
+            raise ConnectError("payout_in_progress", 409, "These earnings changed while recording. Please refresh.")
+        con.execute(
+            """insert into ac_payout(id, astrologer_id, amount_cents, stripe_transfer, paypal_batch, status, created, manual_method, note)
+               values(?,?,?,?,?,'paid',?,?,?)""",
+            (payout_id, astrologer_id, cents, "" if paypal else external_id, external_id if paypal else "",
+             _iso(moment), method, note))
+        _post(con, "payout-" + payout_id, [
+            (f"payable:{astrologer_id}", cents, 0),
+            ("cash:paypal" if paypal else "cash:stripe", 0, cents),
+        ], "payout", payout_id)
+    return {"id": payout_id, "astrologer_id": astrologer_id, "amount_cents": cents,
+            "amount_label": money.money_label(cents), "method": method, "external_id": external_id,
+            "count": len(ids), "created": True, "duplicate": False, "unpaid_cents": 0}
 
 
 def release_payout_now(payout_id: str) -> None:
