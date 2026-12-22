@@ -43,6 +43,10 @@ textarea.input{resize:vertical;min-height:96px}
 .hours-ranges .sub{padding-top:12px}
 .hours-add{align-self:flex-start;width:auto;min-height:40px;padding:0 14px}
 .hours-preview{color:var(--muted);font-size:14px;margin:10px 0}
+.hours-status{font-size:14px;margin:0 0 8px;min-height:1.2em}
+.hours-status.ok{color:var(--good);font-weight:700}
+.hours-status.bad{color:var(--bad);font-weight:700}
+.hours-card #hoursSave{width:100%;margin-top:4px}
 .input:focus{outline:2px solid var(--primary-line);border-color:var(--primary)}
 .rate{display:flex;align-items:center;gap:8px}
 .rate .cur{font-size:18px;font-weight:700;color:var(--muted)}
@@ -227,7 +231,7 @@ a{color:var(--primary);overflow-wrap:anywhere}
   <p class="foot">Ikshana Solutions LLC · <a href="/support.html" data-en="Support" data-hi="सहायता">Support</a></p>
 </div>
 
-<script src="/hours-editor.js?v=drishti-v67"></script>
+<script src="/hours-editor.js?v=drishti-v68"></script>
 <script>
 (function () {
   'use strict';
@@ -670,7 +674,7 @@ a{color:var(--primary);overflow-wrap:anywhere}
           return view;
         });
       },
-      onError: function (err) { if (err && err.status === 401) signOut(); else fail(err); },
+      onError: function (err) { if (err && err.status === 401) signOut(); },
     });
   }
   function renderAccount() {
