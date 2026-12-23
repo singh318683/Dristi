@@ -6,6 +6,8 @@ import os
 import sys
 import threading
 
+import pytest
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "server"))
 
@@ -94,6 +96,39 @@ def _unpaid(client, astro_id):
     return next(r for r in rows if r["id"] == astro_id)["unpaid_cents"]
 
 
+def _admin_row(client, astro_id):
+    rows = client.get("/api/connect/admin/astrologers", headers=ADMIN).json()["astrologers"]
+    return next(r for r in rows if r["id"] == astro_id)
+
+
+def _age_payout(payout_id, seconds=120):
+    import db
+    stamp = (datetime.now(timezone.utc) - timedelta(seconds=seconds)).isoformat()
+    with db.connect() as con:
+        store.ensure(con)
+        con.execute("update ac_payout set created=? where id=?", (stamp, payout_id))
+
+
+def _ledger_totals():
+    import db
+    with db.connect() as con:
+        store.ensure(con)
+        row = con.execute(
+            "select coalesce(sum(debit_cents),0), coalesce(sum(credit_cents),0) from ac_ledger").fetchone()
+        return int(row[0] or 0), int(row[1] or 0)
+
+
+def _seed_session(astro_id, session_id, cents):
+    import db
+    with db.connect() as con:
+        store.ensure(con)
+        con.execute(
+            """insert into ac_session(id, device, astrologer_id, mode, rate_cents, status, billed_cents, created_at, ended_at)
+               values(?,?,?,?,?,?,?,?,?)""",
+            (session_id, "phone", astro_id, "chat", 100, "ended", cents, "2020-01-01T00:00:00+00:00",
+             "2020-01-01T00:10:00+00:00"))
+
+
 def _oauth_or(handler):
     def post(url, data=None, json=None, auth=None, headers=None, timeout=None):
         if url.endswith("/v1/oauth2/token"):
@@ -153,6 +188,7 @@ def test_paypal_500_surfaces_error_and_keeps_claim_for_retry(tmp_path, monkeypat
     payout_id = rows[0][0]
     assert all(p == payout_id for _, p in _earnings(astro_id))
     assert _unpaid(client, astro_id) == 0
+    _age_payout(payout_id)
 
     def success(url, payload):
         calls.append(payload["sender_batch_header"]["sender_batch_id"])
@@ -405,3 +441,270 @@ def test_unclaimed_paypal_item_is_not_permanently_paid(tmp_path, monkeypatch):
         json={"external_id": "MANUALUNCLAIM", "expected_cents": 500}, headers=ADMIN)
     assert recorded.status_code == 200, recorded.text
     assert recorded.json()["unpaid_cents"] == 0
+
+
+def _pending_then_item(item_status):
+    state = {"item": "PENDING", "batch": "PENDING", "posts": 0}
+
+    def handler(url, payload):
+        state["posts"] += 1
+        return Res({
+            "batch_header": {"payout_batch_id": "BATCHEDGE", "batch_status": "PENDING"},
+            "items": [{"transaction_status": "PENDING"}],
+        })
+
+    def get_batch(url, headers=None, timeout=None):
+        return Res({
+            "batch_header": {"payout_batch_id": "BATCHEDGE", "batch_status": state["batch"]},
+            "items": [{"transaction_status": state["item"]}],
+        })
+
+    return state, handler, get_batch
+
+
+@pytest.mark.parametrize("item_status", ["FAILED", "DENIED", "RETURNED", "BLOCKED"])
+def test_same_run_does_not_reclaim_after_failed_reconciliation(tmp_path, monkeypatch, item_status):
+    client = _client(tmp_path, monkeypatch)
+    astro_id = _seed()
+    alerts_sent = []
+    monkeypatch.setattr(alerts, "send", lambda subject, body, **k: alerts_sent.append(subject) or True)
+    state, handler, get_batch = _pending_then_item(item_status)
+    monkeypatch.setattr(connect_paypal.httpx, "post", _oauth_or(handler))
+    monkeypatch.setattr(connect_paypal.httpx, "get", get_batch)
+    first = client.get("/api/cron/connect-payouts", headers=CRON)
+    assert first.status_code == 200, first.text
+    assert _payouts(astro_id)[0][1] == "pending"
+    assert state["posts"] == 1
+
+    state["item"] = item_status
+    state["batch"] = "SUCCESS"
+    failed = client.get("/api/cron/connect-payouts", headers=CRON)
+    body = failed.json()
+    assert failed.status_code == 502 and body["ok"] is False
+    assert body["errors"][0]["error"] == "paypal_item_failed"
+    assert alerts_sent
+    assert state["posts"] == 1
+    rows = _payouts(astro_id)
+    assert len(rows) == 1 and rows[0][1] == "failed"
+    assert all(p is None for _, p in _earnings(astro_id))
+    assert _unpaid(client, astro_id) == 500
+    debit, credit = _ledger_totals()
+    assert debit == credit
+
+    state["item"] = "PENDING"
+    state["batch"] = "PENDING"
+    later = client.get("/api/cron/connect-payouts", headers=CRON)
+    assert later.status_code == 200, later.text
+    assert state["posts"] == 2
+    assert _payouts(astro_id)[-1][1] == "pending"
+
+
+def test_duplicate_batch_id_matches_paypal_header_field():
+    assert connect_paypal._duplicate({
+        "name": "USER_BUSINESS_ERROR",
+        "details": [{"field": "sender_batch_header.sender_batch_id", "issue": "DUPLICATE_BATCH_ID"}],
+    })
+    assert connect_paypal._duplicate({
+        "name": "DUPLICATE_BATCH_ID",
+        "message": "Batch ID already exists",
+    })
+    assert connect_paypal._duplicate({
+        "details": [{"field": "SENDER_BATCH_ID", "issue": "Batch with given sender_batch_id already exists"}],
+    })
+    assert connect_paypal._duplicate({"field": "sender_batch_header.sender_batch_id"})
+    assert not connect_paypal._duplicate({
+        "name": "VALIDATION_ERROR",
+        "details": [{"field": "items[0].receiver", "issue": "RECEIVER_UNREGISTERED"}],
+    })
+
+
+def test_duplicate_batch_id_does_not_release_earnings(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch)
+    astro_id = _seed()
+    claimed = store.claim_weekly_payout(astro_id)
+    payout_id = claimed["payout_id"]
+    _age_payout(payout_id)
+
+    def duplicate(url, payload):
+        return Res({
+            "name": "USER_BUSINESS_ERROR",
+            "message": "User business error.",
+            "details": [{
+                "field": "sender_batch_header.sender_batch_id",
+                "issue": "DUPLICATE_BATCH_ID",
+            }],
+            "links": [{"href": "https://api-m.sandbox.paypal.com/v1/payments/payouts/BATCHDUP", "rel": "self"}],
+        }, 400)
+
+    def get_batch(url, headers=None, timeout=None):
+        return Res({
+            "batch_header": {"payout_batch_id": "BATCHDUP", "batch_status": "SUCCESS"},
+            "items": [{"transaction_status": "SUCCESS"}],
+        })
+
+    monkeypatch.setattr(connect_paypal.httpx, "post", _oauth_or(duplicate))
+    monkeypatch.setattr(connect_paypal.httpx, "get", get_batch)
+    res = client.get("/api/cron/connect-payouts", headers=CRON)
+    assert res.status_code == 200, res.text
+    assert _payouts(astro_id)[0][1] == "paid"
+    assert _payouts(astro_id)[0][2] == "BATCHDUP"
+    assert all(p == payout_id for _, p in _earnings(astro_id))
+    debit, credit = _ledger_totals()
+    assert debit == credit
+
+
+def test_sending_lease_blocks_concurrent_cron_resend(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch)
+    monkeypatch.setenv("PAYOUT_SENDING_LEASE_SECONDS", "60")
+    astro_id = _seed()
+    claimed = store.claim_weekly_payout(astro_id)
+    payout_id = claimed["payout_id"]
+    sends = []
+
+    def handler(url, payload):
+        sends.append(payload["sender_batch_header"]["sender_batch_id"])
+        return Res({
+            "batch_header": {"payout_batch_id": "BATCHLEASE", "batch_status": "SUCCESS"},
+            "items": [{"transaction_status": "SUCCESS"}],
+        })
+
+    monkeypatch.setattr(connect_paypal.httpx, "post", _oauth_or(handler))
+    young = store.list_open_weekly_payouts()
+    assert young == []
+    blocked = client.get("/api/cron/connect-payouts", headers=CRON)
+    assert blocked.status_code == 200
+    assert sends == []
+    assert _payouts(astro_id)[0][1] == "sending"
+    assert all(p == payout_id for _, p in _earnings(astro_id))
+
+    monkeypatch.setenv("PAYOUT_SENDING_LEASE_SECONDS", "0")
+    opened = store.list_open_weekly_payouts()
+    assert len(opened) == 1 and opened[0]["payout_id"] == payout_id
+    monkeypatch.setenv("PAYOUT_SENDING_LEASE_SECONDS", "60")
+    _age_payout(payout_id)
+    retry = client.get("/api/cron/connect-payouts", headers=CRON)
+    assert retry.status_code == 200, retry.text
+    assert sends == [payout_id]
+    assert _payouts(astro_id)[0][1] == "paid"
+
+
+def test_pending_and_unclaimed_earnings_are_not_marked_paid(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch)
+    astro_id = _seed()
+    _seed_session(astro_id, "sess_" + astro_id + "_0", 500)
+    alerts_sent = []
+    monkeypatch.setattr(alerts, "send", lambda subject, body, **k: alerts_sent.append(subject) or True)
+    state = {"item": "PENDING", "batch": "PENDING"}
+
+    def handler(url, payload):
+        return Res({
+            "batch_header": {"payout_batch_id": "BATCHVIEW", "batch_status": "PENDING"},
+            "items": [{"transaction_status": "PENDING"}],
+        })
+
+    def get_batch(url, headers=None, timeout=None):
+        return Res({
+            "batch_header": {"payout_batch_id": "BATCHVIEW", "batch_status": state["batch"]},
+            "items": [{"transaction_status": state["item"]}],
+        })
+
+    monkeypatch.setattr(connect_paypal.httpx, "post", _oauth_or(handler))
+    monkeypatch.setattr(connect_paypal.httpx, "get", get_batch)
+    first = client.get("/api/cron/connect-payouts", headers=CRON)
+    assert first.status_code == 200, first.text
+    view = store.earnings(astro_id)
+    session = view["sessions"][0]
+    assert session["paid"] is False
+    assert session["payout_status"] == "pending"
+    assert view["unpaid_cents"] == 0
+    assert view["pending_cents"] == 500
+    assert view["paid_cents"] == 0
+    admin = _admin_row(client, astro_id)
+    assert admin["unpaid_cents"] == 0
+    assert admin["pending_cents"] == 500
+    assert admin["paid_cents"] == 0
+
+    state["item"] = "UNCLAIMED"
+    state["batch"] = "SUCCESS"
+    unclaimed = client.get("/api/cron/connect-payouts", headers=CRON)
+    assert unclaimed.status_code == 502
+    view = store.earnings(astro_id)
+    assert view["sessions"][0]["paid"] is False
+    assert view["sessions"][0]["payout_status"] == "unclaimed"
+    assert view["pending_cents"] == 500 and view["paid_cents"] == 0
+    admin = _admin_row(client, astro_id)
+    assert admin["pending_cents"] == 500 and admin["paid_cents"] == 0
+
+    state["item"] = "SUCCESS"
+    done = client.get("/api/cron/connect-payouts", headers=CRON)
+    assert done.status_code == 200, done.text
+    view = store.earnings(astro_id)
+    assert view["sessions"][0]["paid"] is True
+    assert view["sessions"][0]["payout_status"] == "paid"
+    assert view["pending_cents"] == 0 and view["paid_cents"] == 500
+    admin = _admin_row(client, astro_id)
+    assert admin["pending_cents"] == 0 and admin["paid_cents"] == 500
+    debit, credit = _ledger_totals()
+    assert debit == credit
+
+
+def test_admin_payout_now_paypal_pending_is_not_marked_paid(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch)
+    astro_id = _seed()
+    monkeypatch.setattr(
+        connect_paypal, "send_payout",
+        lambda *a, **k: {"batch_id": "PAYNOWPEND", "status": "PENDING", "item_status": "PENDING"})
+    res = client.post(f"/api/connect/admin/astrologers/{astro_id}/payout-now", headers=ADMIN)
+    assert res.status_code == 200, res.text
+    got = res.json()
+    assert got["status"] == "pending"
+    assert got["external_id"] == "PAYNOWPEND"
+    rows = _payouts(astro_id)
+    assert len(rows) == 1 and rows[0][1] == "pending" and rows[0][2] == "PAYNOWPEND"
+    payout_id = rows[0][0]
+    assert all(p == payout_id for _, p in _earnings(astro_id))
+    admin = _admin_row(client, astro_id)
+    assert admin["unpaid_cents"] == 0 and admin["pending_cents"] == 500 and admin["paid_cents"] == 0
+    import db
+    with db.connect() as con:
+        posted = con.execute("select count(*) from ac_ledger where tx_id=?", ("payout-" + payout_id,)).fetchone()[0]
+    assert posted == 0
+    debit, credit = _ledger_totals()
+    assert debit == credit
+
+
+def test_admin_payout_now_paypal_500_keeps_sending_claim(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch)
+    astro_id = _seed()
+
+    def boom(*a, **k):
+        raise connect_paypal.PayPalError("paypal_rejected", status_code=500, paypal_name="INTERNAL_SERVER_ERROR")
+
+    monkeypatch.setattr(connect_paypal, "send_payout", boom)
+    res = client.post(f"/api/connect/admin/astrologers/{astro_id}/payout-now", headers=ADMIN)
+    assert res.status_code == 502
+    assert res.json()["detail"]["error"] == "payout_failed"
+    rows = _payouts(astro_id)
+    assert len(rows) == 1 and rows[0][1] == "sending"
+    payout_id = rows[0][0]
+    assert all(p == payout_id for _, p in _earnings(astro_id))
+    admin = _admin_row(client, astro_id)
+    assert admin["unpaid_cents"] == 0 and admin["pending_cents"] == 500
+    debit, credit = _ledger_totals()
+    assert debit == credit
+
+    sends = []
+    monkeypatch.setattr(
+        connect_paypal, "send_payout",
+        lambda email, cents, batch: sends.append(batch) or {
+            "batch_id": "PAYNOW500", "status": "SUCCESS", "item_status": "SUCCESS"})
+    blocked = client.get("/api/cron/connect-payouts", headers=CRON)
+    assert sends == []
+    assert blocked.status_code == 200
+    _age_payout(payout_id)
+    recovered = client.get("/api/cron/connect-payouts", headers=CRON)
+    assert recovered.status_code == 200, recovered.text
+    assert sends == [payout_id]
+    assert _payouts(astro_id)[0][1] == "paid"
+    debit, credit = _ledger_totals()
+    assert debit == credit

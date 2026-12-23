@@ -1334,6 +1334,18 @@ def admin_list() -> list[dict]:
             """select astrologer_id, coalesce(sum(amount_cents), 0) from ac_earning
                where payout_id is null and amount_cents>0 group by astrologer_id""").fetchall()
         unpaid_by = {r[0]: int(r[1] or 0) for r in unpaid_rows}
+        pending_rows = con.execute(
+            """select e.astrologer_id, coalesce(sum(e.amount_cents), 0)
+               from ac_earning e join ac_payout p on p.id=e.payout_id
+               where e.amount_cents>0 and p.status in ('sending','pending','unclaimed')
+               group by e.astrologer_id""").fetchall()
+        pending_by = {r[0]: int(r[1] or 0) for r in pending_rows}
+        paid_rows = con.execute(
+            """select e.astrologer_id, coalesce(sum(e.amount_cents), 0)
+               from ac_earning e join ac_payout p on p.id=e.payout_id
+               where e.amount_cents>0 and p.status='paid'
+               group by e.astrologer_id""").fetchall()
+        paid_by = {r[0]: int(r[1] or 0) for r in paid_rows}
         stats = _rating_stats(con)
     out = []
     for row in rows:
@@ -1354,6 +1366,8 @@ def admin_list() -> list[dict]:
         else:
             item["rating_summary"] = ""
         unpaid = unpaid_by.get(row[0], 0)
+        pending = pending_by.get(row[0], 0)
+        paid = paid_by.get(row[0], 0)
         method = row[18] or ("stripe" if row[20] else "")
         if method == "paypal" and row[19]:
             dest = mask_email(row[19])
@@ -1363,6 +1377,10 @@ def admin_list() -> list[dict]:
             method, dest = "", ""
         item["unpaid_cents"] = unpaid
         item["unpaid_label"] = money.money_label(unpaid)
+        item["pending_cents"] = pending
+        item["pending_label"] = money.money_label(pending)
+        item["paid_cents"] = paid
+        item["paid_label"] = money.money_label(paid)
         item["payout_method"] = method
         item["payout_mask"] = dest
         item["payout_ready"] = bool(method) and unpaid >= 100 and row[0] != connect_demo.DEMO_ID
@@ -2738,8 +2756,11 @@ def earnings(astrologer_id: str) -> dict:
     with db.connect() as con:
         ensure(con)
         rows = con.execute(
-            """select s.id, s.mode, s.billed_cents, s.ended_at, e.amount_cents, e.platform_cents, e.fee_cents, e.available_at, e.payout_id
-               from ac_session s left join ac_earning e on e.session_id=s.id
+            """select s.id, s.mode, s.billed_cents, s.ended_at, e.amount_cents, e.platform_cents, e.fee_cents,
+                      e.available_at, e.payout_id, coalesce(p.status, '')
+               from ac_session s
+               left join ac_earning e on e.session_id=s.id
+               left join ac_payout p on p.id=e.payout_id
                where s.astrologer_id=? and s.status='ended' order by s.ended_at""",
             (astrologer_id,)).fetchall()
         payouts = con.execute(
@@ -2751,13 +2772,17 @@ def earnings(astrologer_id: str) -> dict:
     sessions = [{
         "id": r[0], "mode": r[1], "billed_cents": r[2] or 0, "ended_at": r[3],
         "astro_cents": r[4] or 0, "platform_cents": r[5] or 0, "fee_cents": r[6] or 0,
-        "available_at": r[7], "paid": bool(r[8]),
+        "available_at": r[7], "payout_id": r[8] or "",
+        "payout_status": r[9] or "",
+        "paid": (r[9] or "") == "paid",
         "gross_cents": r[2] or 0,
     } for r in rows]
     gross = sum(s["gross_cents"] for s in sessions)
     net = sum(s["astro_cents"] for s in sessions)
     fee = sum(s["platform_cents"] for s in sessions)
-    unpaid = sum(s["astro_cents"] for s in sessions if not s.get("paid"))
+    unpaid = sum(s["astro_cents"] for s in sessions if not s.get("payout_id"))
+    pending = sum(s["astro_cents"] for s in sessions if (s.get("payout_status") or "") in OPEN_PAYOUT_STATUSES)
+    paid_cents = sum(s["astro_cents"] for s in sessions if s.get("paid"))
     renews = ""
     if plan:
         renews = plan[2] if plan[0] == "trialing" else (plan[3] or "")
@@ -2771,6 +2796,10 @@ def earnings(astrologer_id: str) -> dict:
         "net_label": money.money_label(net),
         "unpaid_cents": unpaid,
         "unpaid_label": money.money_label(unpaid),
+        "pending_cents": pending,
+        "pending_label": money.money_label(pending),
+        "paid_cents": paid_cents,
+        "paid_label": money.money_label(paid_cents),
         "astro_cents": net,
         "platform_cents": fee,
         "plan_status": plan[0] if plan else "none",
@@ -2797,7 +2826,7 @@ def _next_payout(sessions: list[dict]) -> dict:
     items = []
     for s in sessions:
         cents = int(s.get("astro_cents") or 0)
-        if cents <= 0 or s.get("paid") or not s.get("available_at"):
+        if cents <= 0 or s.get("paid") or s.get("payout_id") or not s.get("available_at"):
             continue
         dt = _parse(s["available_at"])
         if not dt:
@@ -2898,6 +2927,8 @@ def set_payout_method(astrologer_id: str, method: str, paypal_email: str = "", c
 
 OPEN_PAYOUT_STATUSES = ("sending", "pending", "unclaimed")
 WEEKLY_PAYOUT_PREFIX = "cron-"
+PAYNOW_PAYOUT_PREFIX = "paynow-"
+DEFAULT_SENDING_LEASE_SECONDS = 60
 _FAILED_PAYPAL_ITEMS = frozenset({"FAILED", "DENIED", "BLOCKED", "RETURNED", "REFUNDED", "REVERSED"})
 _FAILED_PAYPAL_BATCHES = frozenset({"DENIED", "CANCELED", "CANCELLED"})
 
@@ -3094,20 +3125,48 @@ def claim_weekly_payouts(moment: datetime | None = None) -> list[dict]:
     return claimed
 
 
+def sending_lease_seconds() -> int:
+    """How long a brand-new sending claim is owned by the worker that created it."""
+    return _int_env("PAYOUT_SENDING_LEASE_SECONDS", DEFAULT_SENDING_LEASE_SECONDS)
+
+
+def _sending_lease_expired(created: str, moment: datetime | None = None) -> bool:
+    lease = sending_lease_seconds()
+    if lease <= 0:
+        return True
+    started = _parse(created)
+    if not started:
+        return True
+    if started.tzinfo is None:
+        started = started.replace(tzinfo=timezone.utc)
+    current = moment or now()
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    return current >= started + timedelta(seconds=lease)
+
+
 def list_open_weekly_payouts() -> list[dict]:
-    """Weekly cron payouts that still need a send retry or PayPal reconciliation."""
+    """Open cron and Pay-now payouts that still need a send retry or PayPal reconciliation.
+
+    status='sending' rows younger than the lease window stay with the worker that claimed
+    them, so a concurrent cron cannot fire a second PayPal POST for the same batch.
+    """
+    moment = now()
     with db.connect() as con:
         ensure(con)
         rows = con.execute(
             """select p.id, p.astrologer_id, p.amount_cents, p.status, coalesce(p.paypal_batch, ''),
                       coalesce(p.stripe_transfer, ''), coalesce(p.paypal_status, ''), coalesce(p.paypal_item_status, ''),
-                      coalesce(a.payout_method, ''), coalesce(a.paypal_email, ''), coalesce(a.stripe_account, '')
+                      coalesce(a.payout_method, ''), coalesce(a.paypal_email, ''), coalesce(a.stripe_account, ''),
+                      p.created
                from ac_payout p join ac_astrologer a on a.id=p.astrologer_id
-               where p.id like ? and p.status in ('sending','pending','unclaimed')
+               where (p.id like ? or p.id like ?) and p.status in ('sending','pending','unclaimed')
                order by p.created""",
-            (WEEKLY_PAYOUT_PREFIX + "%",)).fetchall()
+            (WEEKLY_PAYOUT_PREFIX + "%", PAYNOW_PAYOUT_PREFIX + "%")).fetchall()
     out = []
     for row in rows:
+        if row[3] == "sending" and not _sending_lease_expired(row[11], moment):
+            continue
         method = row[8] or ("paypal" if row[4] else ("stripe" if row[10] else ""))
         if row[4]:
             method = "paypal"

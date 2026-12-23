@@ -202,7 +202,7 @@ def test_pay_now_pays_held_earnings_and_monday_cron_does_not_repay(tmp_path, mon
 
     def fake_send(email, cents, batch):
         calls.append((email, cents, batch))
-        return {"batch_id": "PPBATCH123"}
+        return {"batch_id": "PPBATCH123", "status": "SUCCESS", "item_status": "SUCCESS"}
 
     monkeypatch.setattr(connect_paypal, "send_payout", fake_send)
     # Before the hold ends, Monday's cron sees nothing for this astrologer.

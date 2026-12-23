@@ -1019,6 +1019,93 @@ def _payout_now_error(code: str, status: int, message: str) -> HTTPException:
     return HTTPException(status, {"error": code, "message": message})
 
 
+def _payout_now_result(claim: dict, external_id: str, status: str) -> dict:
+    return {
+        "id": claim["payout_id"],
+        "amount_cents": int(claim.get("amount_cents") or 0),
+        "amount_label": store.money.money_label(int(claim.get("amount_cents") or 0)),
+        "method": claim.get("method") or "",
+        "external_id": external_id or "",
+        "count": int(claim.get("count") or 0),
+        "status": status,
+    }
+
+
+def _paypal_payout_now(claim: dict) -> dict:
+    """Send an admin Pay-now PayPal batch using the weekly sending → pending/paid lifecycle."""
+    payout_id = claim["payout_id"]
+    if not connect_paypal.configured():
+        store.release_payout_now(payout_id)
+        raise _payout_now_error("payouts_not_configured", 503, "PayPal payouts are not configured on the server.")
+    try:
+        paid = connect_paypal.send_payout(claim["paypal_email"], claim["amount_cents"], payout_id)
+        batch_id = paid.get("batch_id") or ""
+        batch_status = paid.get("status") or ""
+        item_status = paid.get("item_status") or ""
+    except connect_paypal.PayPalError as err:
+        if err.duplicate:
+            batch_id = err.batch_id or ""
+            if not batch_id:
+                raise _payout_now_error(
+                    "payout_failed", 502,
+                    "PayPal reported a duplicate sender_batch_id and no batch id was available to reconcile.") from err
+            store.record_weekly_submit(payout_id, batch_id, "paypal", "PENDING", "")
+            return _reconcile_paypal_payout_now(claim, batch_id)
+        if _paypal_keep_claim(err):
+            raise _payout_now_error(
+                "payout_failed", 502,
+                "PayPal did not confirm the payout (" + (err.paypal_name or err.code) + "). The claim was kept for retry.") from err
+        store.release_payout_now(payout_id)
+        raise _payout_now_error(
+            "payout_failed", 502,
+            "PayPal did not accept the payout (" + err.code + "). Nothing was marked paid.") from err
+    if not batch_id:
+        store.release_payout_now(payout_id)
+        raise _payout_now_error("payout_failed", 502, "The payout provider returned no payout id. Nothing was marked paid.")
+    store.record_weekly_submit(payout_id, batch_id, "paypal", batch_status, item_status)
+    kind = store.classify_paypal_status(batch_status, item_status)
+    if kind == "paid" and (item_status or "").upper() in ("", "SUCCESS"):
+        done = store.complete_weekly_payout(payout_id, batch_id, "paypal", batch_status, item_status or "SUCCESS")
+        return {
+            "id": done["id"], "amount_cents": done["amount_cents"],
+            "amount_label": store.money.money_label(done["amount_cents"]),
+            "method": "paypal", "external_id": batch_id, "count": int(done.get("count") or claim.get("count") or 0),
+            "status": "paid",
+        }
+    if kind == "failed":
+        store.fail_weekly_payout(payout_id, "paypal_" + (item_status or batch_status or "failed").lower(),
+                                 batch_status, item_status)
+        raise _payout_now_error("payout_failed", 502, "PayPal payout item failed or was returned. Earnings were released.")
+    applied = store.apply_paypal_payout_status(payout_id, batch_id, batch_status, item_status)
+    return _payout_now_result(claim, batch_id, applied.get("status") or kind or "pending")
+
+
+def _reconcile_paypal_payout_now(claim: dict, batch_id: str) -> dict:
+    payout_id = claim["payout_id"]
+    try:
+        info = connect_paypal.get_payout(batch_id)
+    except connect_paypal.PayPalError:
+        applied = store.apply_paypal_payout_status(payout_id, batch_id, "PENDING", "")
+        return _payout_now_result(claim, batch_id, applied.get("status") or "pending")
+    applied = store.apply_paypal_payout_status(
+        payout_id, info.get("batch_id") or batch_id,
+        info.get("status") or "", info.get("item_status") or "")
+    status = applied.get("status") or ""
+    if status == "failed":
+        raise _payout_now_error(
+            "payout_failed", 502,
+            "PayPal payout item failed or was returned. Earnings were released.")
+    return {
+        "id": payout_id,
+        "amount_cents": int(claim.get("amount_cents") or 0),
+        "amount_label": store.money.money_label(int(claim.get("amount_cents") or 0)),
+        "method": "paypal",
+        "external_id": info.get("batch_id") or batch_id,
+        "count": int(claim.get("count") or 0),
+        "status": status or "pending",
+    }
+
+
 @router.post("/api/connect/admin/astrologers/{astrologer_id}/payout-now")
 def api_admin_payout_now(astrologer_id: str, request: Request):
     """Admin 'Pay now': pay all unpaid earnings of one astrologer immediately, skipping the 7-day hold."""
@@ -1029,30 +1116,20 @@ def api_admin_payout_now(astrologer_id: str, request: Request):
         raise _payout_now_error(e.code, e.status, _PAYOUT_NOW_ERRORS.get(e.code, e.message or e.code)) from e
     payout_id = claim["payout_id"]
     method = claim["method"]
+    if method == "paypal":
+        return _paypal_payout_now(claim)
     external = ""
     try:
-        if method == "paypal":
-            if not connect_paypal.configured():
-                raise _payout_now_error("payouts_not_configured", 503, "PayPal payouts are not configured on the server.")
-            try:
-                paid = connect_paypal.send_payout(claim["paypal_email"], claim["amount_cents"], payout_id)
-                external = paid.get("batch_id") or ""
-            except connect_paypal.PayPalError as err:
-                if err.duplicate:
-                    external = payout_id
-                else:
-                    raise _payout_now_error("payout_failed", 502, "PayPal did not accept the payout (" + err.code + "). Nothing was marked paid.") from err
-        else:
-            stripe_key = (os.environ.get("STRIPE_SECRET_KEY") or "").strip()
-            if not stripe_key:
-                raise _payout_now_error("payouts_not_configured", 503, "Stripe payouts are not configured on the server.")
-            if not _payouts_ready(stripe_key, claim["stripe_account"]):
-                raise _payout_now_error("payouts_not_ready", 400, "This astrologer's Stripe account is not ready for payouts.")
-            try:
-                transfer = connect_stripe.create_transfer(stripe_key, claim["amount_cents"], claim["stripe_account"], payout_id)
-                external = transfer.get("id") or ""
-            except connect_stripe.StripeError as err:
-                raise _payout_now_error("payout_failed", 502, "Stripe did not accept the transfer. Nothing was marked paid.") from err
+        stripe_key = (os.environ.get("STRIPE_SECRET_KEY") or "").strip()
+        if not stripe_key:
+            raise _payout_now_error("payouts_not_configured", 503, "Stripe payouts are not configured on the server.")
+        if not _payouts_ready(stripe_key, claim["stripe_account"]):
+            raise _payout_now_error("payouts_not_ready", 400, "This astrologer's Stripe account is not ready for payouts.")
+        try:
+            transfer = connect_stripe.create_transfer(stripe_key, claim["amount_cents"], claim["stripe_account"], payout_id)
+            external = transfer.get("id") or ""
+        except connect_stripe.StripeError as err:
+            raise _payout_now_error("payout_failed", 502, "Stripe did not accept the transfer. Nothing was marked paid.") from err
         if not external:
             raise _payout_now_error("payout_failed", 502, "The payout provider returned no payout id. Nothing was marked paid.")
     except HTTPException:
@@ -1061,7 +1138,9 @@ def api_admin_payout_now(astrologer_id: str, request: Request):
     except Exception:
         store.release_payout_now(payout_id)
         raise
-    return store.complete_payout_now(payout_id, external, method)
+    done = store.complete_payout_now(payout_id, external, method)
+    done["status"] = "paid"
+    return done
 
 
 class ManualPayoutIn(BaseModel):
@@ -1313,8 +1392,10 @@ def api_cron(request: Request):
     sent = []
     errors = []
     seen = set()
+    failed_astrologers = set()
     for claim in store.list_open_weekly_payouts():
         seen.add(claim["payout_id"])
+        before_errors = len(errors)
         if claim.get("method") == "paypal" or claim.get("paypal_batch"):
             if not paypal_on:
                 continue
@@ -1331,7 +1412,13 @@ def api_cron(request: Request):
             if not _payouts_ready(stripe_key, claim["stripe_account"]):
                 continue
             _send_stripe_claim(claim, stripe_key, sent, errors)
+        # FAILED/DENIED/RETURNED/BLOCKED reconciliation releases earnings. Skip a new payout
+        # for that astrologer in this same cron run so the next cycle or an admin can retry.
+        if any(item.get("error") == "paypal_item_failed" for item in errors[before_errors:]):
+            failed_astrologers.add(claim.get("astrologer_id") or "")
     for row in store.payout_candidates():
+        if row.get("astrologer_id") in failed_astrologers:
+            continue
         if row.get("method") == "paypal":
             if not paypal_on:
                 continue

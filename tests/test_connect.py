@@ -1121,9 +1121,11 @@ def test_paypal_email_is_private_and_the_weekly_payout_is_sent_once(client, monk
         store.ensure(con)
         payout_id = con.execute("select payout_id from ac_earning where session_id=?", ("ses_pay",)).fetchone()[0]
         con.execute("update ac_earning set payout_id=? where session_id=?", (payout_id, "ses_pay"))
+        from datetime import datetime, timedelta, timezone
+        aged = (datetime.now(timezone.utc) - timedelta(seconds=120)).isoformat()
         con.execute(
-            "update ac_payout set status='sending', paypal_batch='', paypal_status='', paypal_item_status='' where id=?",
-            (payout_id,))
+            "update ac_payout set status='sending', paypal_batch='', paypal_status='', paypal_item_status='', created=? where id=?",
+            (aged, payout_id))
 
     def duplicate(url, data=None, json=None, auth=None, headers=None, timeout=None):
         if url.endswith("/v1/oauth2/token"):
