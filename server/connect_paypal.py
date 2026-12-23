@@ -63,18 +63,34 @@ def _token() -> str:
     return token
 
 
+def _duplicate_issue(value: str) -> bool:
+    text = (value or "").lower()
+    return "already exists" in text or "duplicate_batch_id" in text
+
+
+def _duplicate_field(value: str) -> bool:
+    return (value or "").lower().endswith("sender_batch_id")
+
+
+def _duplicate_entry(item: dict) -> bool:
+    if not isinstance(item, dict):
+        return False
+    issue = str(item.get("issue") or item.get("name") or item.get("message") or "")
+    field = str(item.get("field") or "")
+    return _duplicate_issue(issue) or _duplicate_field(field)
+
+
 def _duplicate(body: dict) -> bool:
-    details = body.get("details") if isinstance(body, dict) else None
+    if not isinstance(body, dict):
+        return False
+    if _duplicate_issue(str(body.get("name") or "")) or _duplicate_issue(str(body.get("message") or "")):
+        return True
+    if _duplicate_field(str(body.get("field") or "")):
+        return True
+    details = body.get("details")
     if not isinstance(details, list):
         return False
-    for item in details:
-        if not isinstance(item, dict):
-            continue
-        issue = str(item.get("issue") or "").lower()
-        field = str(item.get("field") or "").lower()
-        if "already exists" in issue or field == "sender_batch_id":
-            return True
-    return False
+    return any(_duplicate_entry(item) for item in details)
 
 
 def _batch_from_links(body: dict) -> str:
