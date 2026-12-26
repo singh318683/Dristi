@@ -604,6 +604,53 @@ def test_align_horoscope_rewrites_the_live_mismatch():
     assert "नवम भाव" in fixed_hi and "**Lucky number:** 9" in fixed_hi
 
 
+def test_hindi_house_alignment_is_stable_and_does_not_grow_digits():
+    correct = "सिंह राशिफल। आज चंद्रमा आपकी राशि से द्वादश भाव (12वें भाव) में है। भाग्यशाली अंक (Lucky number): 12"
+    once = llm.align_horoscope(correct, 12, "hi")
+    twice = llm.align_horoscope(once, 12, "hi")
+    five = once
+    for _ in range(4):
+        five = llm.align_horoscope(five, 12, "hi")
+    assert once == correct
+    assert twice == correct and five == correct
+    assert "112वें" not in five and "1112वें" not in five
+
+    damaged = "सिंह राशिफल। आज चंद्रमा आपकी राशि से द्वादश भाव (112वें भाव) में है।"
+    repaired = llm.align_horoscope(damaged, 12, "hi")
+    assert "12वें भाव" in repaired and "112वें" not in repaired
+    assert llm.align_horoscope(repaired, 12, "hi") == repaired
+
+    to_three = llm.align_horoscope("चंद्रमा द्वादश भाव (12वें भाव) में है।", 3, "hi")
+    assert "3वें भाव" in to_three and "13वें" not in to_three and "12वें" not in to_three
+    to_four = llm.align_horoscope("चंद्रमा एकादश भाव (11वें भाव) में है।", 4, "hi")
+    assert "4वें भाव" in to_four and "14वें" not in to_four and "11वें" not in to_four
+    assert llm.align_horoscope(to_three, 3, "hi") == to_three
+    assert llm.align_horoscope(to_four, 4, "hi") == to_four
+
+
+def test_lucky_number_labels_with_parentheses_are_corrected():
+    leo = llm.align_horoscope("चंद्रमा द्वादश भाव में है।\nभाग्यशाली अंक (Lucky number): 1", 12, "hi")
+    pisces = llm.align_horoscope("चंद्रमा पंचम भाव में है।\n**शुभ अंक (Lucky number):** 3", 5, "hi")
+    assert "भाग्यशाली अंक (Lucky number): 12" in leo
+    assert "**शुभ अंक (Lucky number):** 5" in pisces
+    assert llm.horoscope_matches_transits(leo, 12, "hi")
+    assert llm.horoscope_matches_transits(pisces, 5, "hi")
+    assert llm.align_horoscope(leo, 12, "hi") == leo
+    assert llm.align_horoscope(pisces, 5, "hi") == pisces
+
+
+def test_rewritten_house_updates_the_old_house_meaning():
+    english = ("Scorpio Horoscope. Today the Moon moves through your 8th house from Scorpio, "
+               "a time that often invites reflection on shared resources and deeper feelings.")
+    hindi = "मेष राशिफल। चंद्रमा तृतीय भाव में है, जो संवाद, साहस का भाव है।"
+    fixed_en = llm.align_horoscope(english, 9, "en")
+    fixed_hi = llm.align_horoscope(hindi, 4, "hi")
+    assert "9th house" in fixed_en and "shared resources" not in fixed_en
+    assert "luck, faith, and higher learning" in fixed_en
+    assert "चतुर्थ भाव" in fixed_hi and "संवाद, साहस" not in fixed_hi
+    assert "घर, माता और सुख" in fixed_hi
+
+
 SUDHANSHU = {"name": "sudhanshu singh", "gender": "male", "date": "1981-05-10", "time": "19:30",
              "place": {"name": "Along, Arunachal Pradesh, India", "lat": 28.16951, "lon": 94.8006, "tz": "Asia/Kolkata"}}
 
@@ -730,6 +777,8 @@ if (/^[|,]/.test(preview) || preview.indexOf('25 December 2026') === 0) process.
 if (preview.indexOf('Moon') < 0) process.exit(3);
 const comma = horoGlanceSentence('Scorpio horoscope. , Today the Moon is in the 9th house.', 'Scorpio');
 if (/^,/.test(comma)) process.exit(4);
+const dash = horoGlanceSentence('सिंह राशिफल। — चंद्रमा आज आपकी राशि से छठे भाव में है।', 'Leo');
+if (/^[—–-]/.test(dash) || dash.indexOf('चंद्रमा') !== 0) process.exit(5);
 """
     ran = subprocess.run(["node", "-e", script, os.path.join(root, "web", "index.html")], capture_output=True, text=True)
     assert ran.returncode == 0, ran.stderr or ran.stdout

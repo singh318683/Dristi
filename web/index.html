@@ -1853,18 +1853,18 @@ function horoGlanceSentence(text, sign) {
   const stripLead = s => {
     let out = s;
     if (lead.length) {
-      const re = new RegExp('^(?:' + lead.join('|') + ')(?:\\s*\\([^)]{0,24}\\))?\\s*[|·•,:;\\-–]*\\s*', 'i');
+      const re = new RegExp('^(?:' + lead.join('|') + ')(?:\\s*\\([^)]{0,24}\\))?\\s*[|·•,:;\\-–—]*\\s*', 'i');
       out = out.replace(re, '');
-      out = out.replace(new RegExp('^(?:' + lead.join('|') + ')\\s*[|·•,:;\\-–]*\\s*', 'i'), '');
+      out = out.replace(new RegExp('^(?:' + lead.join('|') + ')\\s*[|·•,:;\\-–—]*\\s*', 'i'), '');
     }
     return out
-      .replace(/^[|·•,:;\-–]+\s*/, '')
-      .replace(/^\d{1,2}\s+[A-Za-z\u0900-\u097F.]+\s+\d{4}\s*[|·•,:;\-–]*\s*/, '')
-      .replace(/^[|·•,:;\-–]+\s*/, '')
+      .replace(/^[|·•,:;\-–—]+\s*/, '')
+      .replace(/^\d{1,2}\s+[A-Za-z\u0900-\u097F.]+\s+\d{4}\s*[|·•,:;\-–—]*\s*/, '')
+      .replace(/^[|·•,:;\-–—]+\s*/, '')
       .replace(/^(?:horoscope|राशिफल)\s*[.।:]?\s*/i, '')
       .replace(/\b\d{4}-\d{2}-\d{2}\b/g, '')
       .replace(/\s+/g, ' ')
-      .replace(/^[|·•,:;\-–]+\s*/, '')
+      .replace(/^[|·•,:;\-–—]+\s*/, '')
       .trim();
   };
   const kept = parts.filter(s => !titleish(s)).map(stripLead).filter(s => s && !/^\d{1,2}\s+[A-Za-z\u0900-\u097F.]+\s+\d{4}$/.test(s));
