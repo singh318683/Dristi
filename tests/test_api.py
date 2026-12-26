@@ -660,10 +660,10 @@ def test_english_meaning_updates_when_the_heading_contains_hindi():
     )
     aquarius = (
         "**Aquarius (कुंभ) · 2026-12-25**\n"
-        "Today the Moon sits in your 5th house, bringing creativity, friendships and play.\n"
-        "**Lucky number:** 5"
+        "The Moon moves through your 5th house today, bringing warmth to creativity, friendships and play.\n"
+        "**Lucky number:** 8"
     )
-    cached_scorpio = (
+    already_correct = (
         "वृश्चिक (Scorpio)\n"
         "Today the Moon moves through your 9th house from Scorpio, "
         "a time that often invites reflection on shared resources and deeper feelings.\n"
@@ -671,22 +671,53 @@ def test_english_meaning_updates_when_the_heading_contains_hindi():
     )
     fixed_scorpio = llm.align_horoscope(scorpio, 9, "en")
     fixed_aquarius = llm.align_horoscope(aquarius, 6, "en")
-    fixed_cached = llm.align_horoscope(cached_scorpio, 9, "en")
+    kept = llm.align_horoscope(already_correct, 9, "en")
     assert "वृश्चिक (Scorpio)" in fixed_scorpio
     assert "9th house" in fixed_scorpio and "shared resources" not in fixed_scorpio
-    assert "luck, faith, and higher learning" in fixed_scorpio
+    assert "your 9th house from Scorpio, a time for luck, faith, and higher learning." in fixed_scorpio
     assert "**Lucky number:** 9" in fixed_scorpio
     assert "Aquarius (कुंभ)" in fixed_aquarius
     assert "6th house" in fixed_aquarius and "creativity, friendships and play" not in fixed_aquarius
-    assert "health routines, work, and obstacles" in fixed_aquarius
+    assert "your 6th house today, a time for health routines, work, and obstacles." in fixed_aquarius
     assert "**Lucky number:** 6" in fixed_aquarius
-    assert "shared resources" not in fixed_cached and "luck, faith, and higher learning" in fixed_cached
+    assert kept == already_correct
     assert llm.align_horoscope(fixed_scorpio, 9, "en") == fixed_scorpio
     assert llm.align_horoscope(fixed_aquarius, 6, "en") == fixed_aquarius
-    assert llm.align_horoscope(fixed_cached, 9, "en") == fixed_cached
+    assert llm.align_horoscope(kept, 9, "en") == kept
     assert "6th house" in llm.align_horoscope("The Moon sits in your first house.", 6, "en")
     two = llm.align_horoscope("The Moon moves through your 8th house and lights the 10th house.", 9, "en")
     assert "9th house" in two and "10th house" in two
+
+
+def test_correct_moon_house_keeps_saved_prose():
+    virgo = (
+        "Your Moon sits in your 11th house today, which favours friendships, group activities, and shared goals. "
+        "**Lucky number:** 5"
+    )
+    aries_en = (
+        "The Moon in your 4th house invites a quieter, homelike rhythm, with time for family and your inner world. "
+        "**Lucky number:** 9"
+    )
+    aries_hi = (
+        "चंद्रमा आपके मेष राशि से चतुर्थ भाव में है, जो मन की शांति और घर-परिवार के भाव को उजागर करता है। "
+        "**शुभ अंक:** 5"
+    )
+    constructed = "The Moon is in your 4th house, bringing comfort at home, and courage to speak."
+    fixed_virgo = llm.align_horoscope(virgo, 11, "en")
+    fixed_aries_en = llm.align_horoscope(aries_en, 4, "en")
+    fixed_aries_hi = llm.align_horoscope(aries_hi, 4, "hi")
+    assert "which favours friendships, group activities, and shared goals." in fixed_virgo
+    assert "a time for income, gains, and friends" not in fixed_virgo
+    assert "**Lucky number:** 11" in fixed_virgo
+    assert "invites a quieter, homelike rhythm, with time for family and your inner world." in fixed_aries_en
+    assert "a time for home, mother, and comforts" not in fixed_aries_en
+    assert "**Lucky number:** 4" in fixed_aries_en
+    assert "जो मन की शांति और घर-परिवार के भाव को उजागर करता है।" in fixed_aries_hi
+    assert "जो घर, माता और सुख का भाव है।" not in fixed_aries_hi
+    assert llm.align_horoscope(constructed, 4, "en") == constructed
+    assert llm.align_horoscope(fixed_virgo, 11, "en") == fixed_virgo
+    assert llm.align_horoscope(fixed_aries_en, 4, "en") == fixed_aries_en
+    assert llm.align_horoscope(fixed_aries_hi, 4, "hi") == fixed_aries_hi
 
 
 SUDHANSHU = {"name": "sudhanshu singh", "gender": "male", "date": "1981-05-10", "time": "19:30",
