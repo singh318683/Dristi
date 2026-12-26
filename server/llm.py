@@ -168,8 +168,13 @@ def _moon_house(value) -> int | None:
 
 
 _HI_NUM_HOUSE = re.compile(r"(?<!\d)(\d+)वें भाव|(?<!\d)(\d+)वे भाव")
+_EN_WORD_ORDINAL = {
+    "first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "sixth": 6,
+    "seventh": 7, "eighth": 8, "ninth": 9, "tenth": 10, "eleventh": 11, "twelfth": 12,
+}
 _EN_ORD_HOUSE = re.compile(
-    r"\b(1st|2nd|3rd|[4-9]th|1[0-2]th)\s+house\b|\bhouse\s+(\d+)(?!\d)",
+    r"\b(1st|2nd|3rd|[4-9]th|1[0-2]th|first|second|third|fourth|fifth|sixth|"
+    r"seventh|eighth|ninth|tenth|eleventh|twelfth)\s+house\b|\bhouse\s+(\d+)(?!\d)",
     flags=re.I,
 )
 _HOUSE_GLOSS_EN = {
@@ -205,7 +210,7 @@ _HOUSE_HINTS = {
     2: ("family", "speech", "वाणी", "परिवार"),
     3: ("courage", "siblings", "communication", "संवाद", "साहस", "भाई"),
     4: ("home", "mother", "comforts", "घर", "माता", "सुख"),
-    5: ("children", "romance", "संतान", "प्रेम"),
+    5: ("children", "romance", "creativity", "friendships", "play", "संतान", "प्रेम"),
     6: ("obstacles", "बाधा", "सेवा"),
     7: ("marriage", "partnership", "विवाह", "साझेदारी"),
     8: ("shared resources", "deeper feelings", "secrets", "longevity", "रहस्य", "साझा", "गहरे"),
@@ -231,6 +236,8 @@ def _houses_in(chunk: str) -> set[int]:
         token = (match.group(1) or match.group(2) or "").lower()
         if token.isdigit():
             found.add(int(token))
+        elif token in _EN_WORD_ORDINAL:
+            found.add(_EN_WORD_ORDINAL[token])
         else:
             for n, ordinal in _EN_ORDINAL.items():
                 if token == ordinal:
@@ -269,26 +276,46 @@ def _lucky_number(text: str) -> int | None:
     return _moon_house(match.group(2))
 
 
+def _hint_houses(sentence: str, skip: int) -> set[int]:
+    found: set[int] = set()
+    low = sentence.lower()
+    for n, hints in _HOUSE_HINTS.items():
+        if n == skip:
+            continue
+        for hint in hints:
+            if hint.lower() in low or hint in sentence:
+                found.add(n)
+                break
+    return found
+
+
 def _refresh_moon_meaning(sentence: str, old_houses: set[int], house: int, lang: str) -> str:
     """If the Moon sentence still describes the old house, swap in the new house meaning."""
     hints = [hint for old in old_houses for hint in _HOUSE_HINTS.get(old, ())]
     if not hints or not any(hint.lower() in sentence.lower() or hint in sentence for hint in hints):
         return sentence
-    if lang == "hi" or any("\u0900" <= ch <= "\u097f" for ch in sentence):
+    # Use the reading language. An English body can sit under a Hindi heading.
+    if lang == "hi":
         gloss = _HOUSE_GLOSS_HI[house]
         updated, n = re.subn(r"जो[^।.!?]*", f"जो {gloss} का भाव है", sentence, count=1)
         if n:
             return updated
         return sentence
     gloss = _HOUSE_GLOSS_EN[house]
+    trail = ""
+    body = sentence
+    if body.endswith("\n"):
+        trail = "\n"
+        body = body[:-1]
     updated, n = re.subn(
-        r"((?:1st|2nd|3rd|[4-9]th|1[0-2]th)\s+house\b[^,.!?]*)([,.]\s*)([^,.!?]+)",
-        rf"\1\2a time for {gloss}",
-        sentence,
+        r"((?:1st|2nd|3rd|[4-9]th|1[0-2]th|first|second|third|fourth|fifth|sixth|"
+        r"seventh|eighth|ninth|tenth|eleventh|twelfth)\s+house\b[^,.!?]*)([,.]\s*).+$",
+        rf"\1\2a time for {gloss}.",
+        body,
         count=1,
         flags=re.I,
     )
-    return updated if n else sentence
+    return (updated + trail) if n else sentence
 
 
 def _rewrite_moon_clause(sentence: str, house: int, lang: str = "en") -> str:
@@ -299,33 +326,41 @@ def _rewrite_moon_clause(sentence: str, house: int, lang: str = "en") -> str:
         return sentence
     claimed = _houses_in(clause)
     moon_wrong = {n for n in claimed if n != house}
-    if not moon_wrong:
+    leftover = _hint_houses(sentence, house)
+    if not moon_wrong and not leftover:
         return sentence
-    low = sentence.lower()
-    moon_at = min((low.find(mark) for mark in _MOON_MARK if mark in low), default=-1)
-    if moon_at < 0:
-        return sentence
-    end = len(sentence)
-    nxt = _OTHER_PLANET.search(sentence[moon_at + 4:])
-    if nxt:
-        end = moon_at + 4 + nxt.start()
-    head, mid, tail = sentence[:moon_at], sentence[moon_at:end], sentence[end:]
-    mid = re.sub(r"(?<!\d)\d+वें भाव", f"{house}वें भाव", mid)
-    mid = re.sub(r"(?<!\d)\d+वे भाव", f"{house}वे भाव", mid)
-    mid = re.sub(
-        r"\b(?:1st|2nd|3rd|[4-9]th|1[0-2]th)\s+house\b",
-        f"{_EN_ORDINAL[house]} house",
-        mid,
-        flags=re.I,
-    )
-    mid = re.sub(r"\bhouse\s+\d+(?!\d)", f"house {house}", mid, flags=re.I)
-    for n, aliases in _HI_HOUSE_ALIASES.items():
-        if n == house:
-            continue
-        for alias in aliases:
-            mid = mid.replace(alias + " भाव", _HI_HOUSE[house] + " भाव")
-    rewritten = _refresh_moon_meaning(head + mid + tail, {n for n in moon_wrong if 1 <= n <= 12}, house, lang)
-    return rewritten
+    rewritten = sentence
+    if moon_wrong:
+        low = sentence.lower()
+        moon_at = min((low.find(mark) for mark in _MOON_MARK if mark in low), default=-1)
+        if moon_at < 0:
+            return sentence
+        end = len(sentence)
+        nxt = _OTHER_PLANET.search(sentence[moon_at + 4:])
+        if nxt:
+            end = moon_at + 4 + nxt.start()
+        head, mid, tail = sentence[:moon_at], sentence[moon_at:end], sentence[end:]
+        mid = re.sub(r"(?<!\d)\d+वें भाव", f"{house}वें भाव", mid, count=1)
+        mid = re.sub(r"(?<!\d)\d+वे भाव", f"{house}वे भाव", mid, count=1)
+        mid = re.sub(
+            r"\b(?:1st|2nd|3rd|[4-9]th|1[0-2]th|first|second|third|fourth|fifth|sixth|"
+            r"seventh|eighth|ninth|tenth|eleventh|twelfth)\s+house\b",
+            f"{_EN_ORDINAL[house]} house",
+            mid,
+            count=1,
+            flags=re.I,
+        )
+        mid = re.sub(r"\bhouse\s+\d+(?!\d)", f"house {house}", mid, count=1, flags=re.I)
+        for n, aliases in _HI_HOUSE_ALIASES.items():
+            if n == house:
+                continue
+            for alias in aliases:
+                if alias + " भाव" in mid:
+                    mid = mid.replace(alias + " भाव", _HI_HOUSE[house] + " भाव", 1)
+                    break
+        rewritten = head + mid + tail
+    old = {n for n in moon_wrong if 1 <= n <= 12} | leftover
+    return _refresh_moon_meaning(rewritten, old, house, lang)
 
 
 def align_horoscope(text: str, moon_house: int, lang: str = "en") -> str:

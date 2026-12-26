@@ -651,6 +651,44 @@ def test_rewritten_house_updates_the_old_house_meaning():
     assert "घर, माता और सुख" in fixed_hi
 
 
+def test_english_meaning_updates_when_the_heading_contains_hindi():
+    scorpio = (
+        "वृश्चिक (Scorpio)\n"
+        "Today the Moon moves through your 8th house from Scorpio, "
+        "a time that often invites reflection on shared resources and deeper feelings.\n"
+        "**Lucky number:** 8"
+    )
+    aquarius = (
+        "**Aquarius (कुंभ) · 2026-12-25**\n"
+        "Today the Moon sits in your 5th house, bringing creativity, friendships and play.\n"
+        "**Lucky number:** 5"
+    )
+    cached_scorpio = (
+        "वृश्चिक (Scorpio)\n"
+        "Today the Moon moves through your 9th house from Scorpio, "
+        "a time that often invites reflection on shared resources and deeper feelings.\n"
+        "**Lucky number:** 9"
+    )
+    fixed_scorpio = llm.align_horoscope(scorpio, 9, "en")
+    fixed_aquarius = llm.align_horoscope(aquarius, 6, "en")
+    fixed_cached = llm.align_horoscope(cached_scorpio, 9, "en")
+    assert "वृश्चिक (Scorpio)" in fixed_scorpio
+    assert "9th house" in fixed_scorpio and "shared resources" not in fixed_scorpio
+    assert "luck, faith, and higher learning" in fixed_scorpio
+    assert "**Lucky number:** 9" in fixed_scorpio
+    assert "Aquarius (कुंभ)" in fixed_aquarius
+    assert "6th house" in fixed_aquarius and "creativity, friendships and play" not in fixed_aquarius
+    assert "health routines, work, and obstacles" in fixed_aquarius
+    assert "**Lucky number:** 6" in fixed_aquarius
+    assert "shared resources" not in fixed_cached and "luck, faith, and higher learning" in fixed_cached
+    assert llm.align_horoscope(fixed_scorpio, 9, "en") == fixed_scorpio
+    assert llm.align_horoscope(fixed_aquarius, 6, "en") == fixed_aquarius
+    assert llm.align_horoscope(fixed_cached, 9, "en") == fixed_cached
+    assert "6th house" in llm.align_horoscope("The Moon sits in your first house.", 6, "en")
+    two = llm.align_horoscope("The Moon moves through your 8th house and lights the 10th house.", 9, "en")
+    assert "9th house" in two and "10th house" in two
+
+
 SUDHANSHU = {"name": "sudhanshu singh", "gender": "male", "date": "1981-05-10", "time": "19:30",
              "place": {"name": "Along, Arunachal Pradesh, India", "lat": 28.16951, "lon": 94.8006, "tz": "Asia/Kolkata"}}
 
