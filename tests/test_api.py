@@ -298,9 +298,10 @@ def test_store_copy_follows_the_ios_shell():
     assert "platform === 'ios'" in privacy
     assert "function useIosCopy()" in privacy and "drishti-ios" in privacy and "androidApp" in privacy
     assert "Ikshana Solutions LLC" in privacy and "273 Lewis Fisher Dr" in privacy
-    assert "ikshanasolution123@gmail.com" in privacy and "LiveKit" in privacy and "PayPal" in privacy
+    assert "mailto:info@ikshana.com" in privacy and "LiveKit" in privacy and "PayPal" in privacy
+    assert "under 18" in privacy and "under 17" not in privacy
     support = open(os.path.join(root, "web", "support.html"), encoding="utf-8").read()
-    assert "ikshanasolution123@gmail.com" in support and "privacy.html" in support and "terms.html" in support
+    assert "mailto:info@ikshana.com" in support and "privacy.html" in support and "terms.html" in support
     assert "$0.99" in support and "Delete account" in support and "five-minute hold" in support
     script_privacy = r"""
 const fs = require('fs');
@@ -313,7 +314,8 @@ function check(host, win) {
   return useIosCopy();
 }
 if (!check('drishti-ios.vercel.app', {})) process.exit(2);
-if (!check('example.com', {})) process.exit(3);
+if (check('example.com', {})) process.exit(3);
+if (check('drishti.ikshana-solutions.com', {})) process.exit(8);
 if (check('play.example', {DrishtiPlay: {}})) process.exit(4);
 if (check('play.example', {Capacitor: {getPlatform() { return 'android'; }, isNativePlatform() { return true; }}})) process.exit(5);
 if (!check('drishti-ios.vercel.app', {DrishtiPlay: {}})) process.exit(6);
@@ -375,7 +377,7 @@ def test_live_astrologer_entries_are_visible_when_the_flag_is_on():
     assert "has_billing_account" in connect and "id=\"paidPlans\"" in connect
     assert "Forgot password?" in connect and "पासवर्ड भूल गए?" in connect
     assert "Contact Drishti support to reset your password." in connect
-    assert "mailto:ikshanasolution123@gmail.com" in connect
+    assert "mailto:info@ikshana.com" in connect
     assert "Email or password is incorrect" in connect and "ईमेल या पासवर्ड गलत है" in connect
     assert "Reset password" in connect and "temporary_password" in connect
     assert "Set a new password" in connect and "SMTP_HOST" in connect
@@ -559,6 +561,49 @@ def test_horoscope_is_cached_per_sign_and_language(client, monkeypatch):
     assert kept["text"] == c["text"] and len(calls) == 4
 
 
+def test_horoscope_text_is_aligned_to_the_moon_house(client, monkeypatch):
+    async def fake_complete(messages, max_tokens=400):
+        payload = json.loads(messages[1]["content"])
+        house = payload["transits"]["Moon"]["house_from_rashi"]
+        wrong = 8 if house != 8 else 9
+        if payload["lang"] == "hi":
+            name = engine.SIGNS_HI[engine.SIGNS.index(payload["sign"])]
+            return (f"{name} राशि का राशिफल। चंद्रमा {wrong}वें भाव में। "
+                    f"**Lucky number:** {wrong}")
+        return (f"{payload['sign']} Horoscope. The Moon moves through your {wrong}th house. "
+                f"**Lucky number:** {wrong}")
+
+    monkeypatch.setattr(llm, "configured", lambda: True)
+    monkeypatch.setattr(llm, "complete", fake_complete)
+    en = client.get("/api/horoscope", params={"sign": "Scorpio", "lang": "en"}).json()
+    hi = client.get("/api/horoscope", params={"sign": "Scorpio", "lang": "hi"}).json()
+    house = en["transits"]["Moon"]["house_from_rashi"]
+    assert hi["transits"]["Moon"]["house_from_rashi"] == house
+    ordinal = {1: "1st", 2: "2nd", 3: "3rd"}.get(house, f"{house}th")
+    assert f"{ordinal} house" in en["text"]
+    assert f"**Lucky number:** {house}" in en["text"]
+    assert f"{house}वें भाव" in hi["text"]
+    assert f"**Lucky number:** {house}" in hi["text"]
+    assert llm.horoscope_matches_transits(en["text"], house, "en")
+    assert llm.horoscope_matches_transits(hi["text"], house, "hi")
+
+
+def test_align_horoscope_rewrites_the_live_mismatch():
+    english = ("वृश्चिक (Scorpio) | 25 December 2026\n\n"
+               "Today the Moon moves through your 8th house from Scorpio, a time that often invites reflection. "
+               "Jupiter, retrograde in your 10th house, gently encourages you to revisit long-term goals.\n"
+               "**Lucky number:** 8")
+    hindi = ("**वृश्चिक (Scorpio) | 2026-12-25**\n\n"
+             "आज चंद्रमा आपकी राशि से **नवम भाव** में है, जो भाग्य का भाव है। दशम भाव में **गुरु** वक्री हैं।\n"
+             "**Lucky number:** 9")
+    fixed_en = llm.align_horoscope(english, 9, "en")
+    assert "9th house" in fixed_en and "8th house" not in fixed_en
+    assert "10th house" in fixed_en
+    assert "**Lucky number:** 9" in fixed_en
+    fixed_hi = llm.align_horoscope(hindi, 9, "hi")
+    assert "नवम भाव" in fixed_hi and "**Lucky number:** 9" in fixed_hi
+
+
 SUDHANSHU = {"name": "sudhanshu singh", "gender": "male", "date": "1981-05-10", "time": "19:30",
              "place": {"name": "Along, Arunachal Pradesh, India", "lat": 28.16951, "lon": 94.8006, "tz": "Asia/Kolkata"}}
 
@@ -661,3 +706,38 @@ def test_share_cards_use_store_links_instead_of_the_site_url():
     assert "navigator.share({files: [file], title: 'Drishti', text: shareInviteText()})" in deliver
     assert "url:" not in deliver.split("navigator.share", 1)[1].split("}", 1)[0]
     assert "shareFromIosApp()" in html and "shareFromAndroidApp()" in html
+
+
+def test_web_ask_favicon_and_glance_preview(client):
+    root = os.path.join(os.path.dirname(__file__), "..")
+    html = open(os.path.join(root, "web", "index.html"), encoding="utf-8").read()
+    assert "function askStoreLinkHtml" in html and "function webAskFallbackHtml" in html
+    assert "Get Drishti on Google Play" in html
+    assert "https://play.google.com/store/apps/details?id=com.ikshana.drishti" in html
+    assert 'href="/favicon.ico"' in html
+    fav = client.get("/favicon.ico")
+    assert fav.status_code == 200
+    assert fav.content[:4] in (b"\x00\x00\x01\x00", b"\x89PNG")
+    script = r"""
+const fs = require('fs');
+const html = fs.readFileSync(process.argv[1], 'utf8');
+const src = html.split('function glanceTitle')[1].split('const PLANET_GLYPH', 1)[0];
+const SIGNS = ['Aries','Taurus','Gemini','Cancer','Leo','Virgo','Libra','Scorpio','Sagittarius','Capricorn','Aquarius','Pisces'];
+const SIGNS_HI = ['मेष','वृषभ','मिथुन','कर्क','सिंह','कन्या','तुला','वृश्चिक','धनु','मकर','कुंभ','मीन'];
+eval('function glanceTitle' + src);
+const preview = horoGlanceSentence('Scorpio | 25 December 2026 Today the Moon moves through your 9th house.', 'Scorpio');
+if (/^[|,]/.test(preview) || preview.indexOf('25 December 2026') === 0) process.exit(2);
+if (preview.indexOf('Moon') < 0) process.exit(3);
+const comma = horoGlanceSentence('Scorpio horoscope. , Today the Moon is in the 9th house.', 'Scorpio');
+if (/^,/.test(comma)) process.exit(4);
+"""
+    ran = subprocess.run(["node", "-e", script, os.path.join(root, "web", "index.html")], capture_output=True, text=True)
+    assert ran.returncode == 0, ran.stderr or ran.stdout
+    join = client.get("/join").text
+    assert 'href="/terms.html"' in join and 'href="/privacy.html"' in join
+    terms = client.get("/terms.html").text
+    assert "does not offer live sessions or a wallet" in terms
+    privacy = client.get("/privacy.html").text
+    support = client.get("/support.html").text
+    assert "does not show Delete account" in privacy and "does not show Delete account" in support
+    assert "under 18" in privacy

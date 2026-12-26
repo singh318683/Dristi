@@ -705,24 +705,32 @@ async def api_horoscope(sign: str, lang: str = "en", date: str | None = None):
     facts = {p: {"sign": v["sign"], "house_from_rashi": v["house_from_moon"], "retrograde": v["retrograde"]}
              for p, v in tr["planets"].items()}
     day = _reading_day(date)
+    moon_house = facts["Moon"]["house_from_rashi"]
     base = {"sign": sign, "lang": lang, "date": day, "transits": facts}
     if not llm.configured():
         return _horo_json(base | {"ai": False, "text": None})
     with db.connect() as con:
         row = con.execute("select body from horoscope where day=? and sign=? and lang=?", (day, sign, lang)).fetchone()
         if row and reading_fits(row[0], sign, lang):
-            return _horo_json(base | {"ai": True, "text": row[0]})
+            aligned = llm.align_horoscope(row[0], moon_house, lang)
+            if aligned != row[0]:
+                con.execute(
+                    "update horoscope set body=? where day=? and sign=? and lang=?",
+                    (aligned, day, sign, lang))
+            return _horo_json(base | {"ai": True, "text": aligned})
         if row:
             con.execute("delete from horoscope where day=? and sign=? and lang=?", (day, sign, lang))
     try:
         text = await llm.complete([
             {"role": "system", "content": llm.HOROSCOPE_PROMPT.format(
-                app=APP_NAME, sign=sign, sign_hi=engine.SIGNS_HI[s], lang_rule=llm.LANG_RULES[lang])},
+                app=APP_NAME, sign=sign, sign_hi=engine.SIGNS_HI[s],
+                moon_house=moon_house, lang_rule=llm.LANG_RULES[lang])},
             {"role": "user", "content": json.dumps(base, ensure_ascii=False)}], max_tokens=400)
     except Exception as e:
         return _horo_json(base | {"ai": False, "text": None, "error": str(e)[:160]})
     if not reading_fits(text, sign, lang):
         return _horo_json(base | {"ai": False, "text": None})
+    text = llm.align_horoscope(text, moon_house, lang)
     with db.connect() as con:
         con.execute(
             "insert into horoscope(day, sign, lang, body) values(?,?,?,?) "
@@ -1090,6 +1098,14 @@ async def api_clientlog(request: Request):
 
     print("clientlog " + json.dumps(scrub(payload), ensure_ascii=False)[:2000], flush=True)
     return {"ok": True}
+
+
+@app.get("/favicon.ico")
+def favicon():
+    ico = os.path.join(WEB, "favicon.ico")
+    if os.path.isfile(ico):
+        return FileResponse(ico, media_type="image/x-icon")
+    return FileResponse(os.path.join(WEB, "favicon.png"), media_type="image/png")
 
 
 @app.get("/")

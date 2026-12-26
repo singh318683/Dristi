@@ -1,5 +1,6 @@
 <!doctype html>
-<html lang="en" data-client="ios"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="en" data-client="play"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/favicon.ico" sizes="any">
 <title>Drishti · Privacy Policy</title>
 <style>
 body{font-family:Arial,"Helvetica Neue",Helvetica,"Noto Sans Devanagari","Kohinoor Devanagari","Mangal",sans-serif;max-width:680px;margin:0 auto;padding:32px 20px;line-height:1.6;color:#1C1838;background:#FBF5EC}
@@ -34,12 +35,12 @@ function androidApp() {
 }
 function useIosCopy() {
   try {
+    if (inIosApp()) return true;
     var host = (location.hostname || '').toLowerCase();
+    // iOS wording stays on the iPhone host and app. The public website is not the iOS site.
     if (host.indexOf('drishti-ios') !== -1) return true;
-    // The Android app's own sites show the Google Play wording.
-    if (host.indexOf('dristi-six') !== -1 || host.indexOf('drishti-android') !== -1) return false;
   } catch (e) {}
-  return !androidApp();
+  return false;
 }
 document.documentElement.setAttribute('data-client', useIosCopy() ? 'ios' : 'play');
 </script>
@@ -90,7 +91,7 @@ document.documentElement.setAttribute('data-client', useIosCopy() ? 'ios' : 'pla
 <p data-store="play" data-lang="hi" hidden>आचार्य का हर प्रश्न <b>$0.99</b> का है, Google Play से (एक खरीदारी, एक प्रश्न)। कोई मुफ़्त प्रश्न नहीं और कोई क्रेडिट पैक नहीं। भुगतान Google Play करता है। हम आपका कार्ड विवरण नहीं देखते और नहीं रखते।</p>
 <p data-store="ios" hidden>Each question to Acharya costs <b>$0.99</b>, paid as an Apple In-App Purchase through the App Store (one purchase, one question). There is no free question and no credit pack. Apple handles the payment. We never see or store your card details.</p>
 <p data-store="ios" data-lang="hi" hidden>आचार्य का हर प्रश्न <b>$0.99</b> का है, App Store से (एक खरीदारी, एक प्रश्न)। कोई मुफ़्त प्रश्न नहीं और कोई क्रेडिट पैक नहीं। भुगतान Apple करता है। हम आपका कार्ड विवरण नहीं देखते और नहीं रखते।</p>
-<p>Live astrologer sessions are paid from a wallet you top up with Stripe. A session places a five-minute hold, then bills per minute. The unused hold returns to the wallet. If nobody accepts within two minutes, the hold is returned. Astrologers are paid by PayPal or Stripe. The listing plan, when offered on the website, is a Stripe subscription.</p>
+<p>When live astrologer sessions are offered in the apps, they are paid from a wallet you top up with Stripe. A session places a five-minute hold, then bills per minute. The unused hold returns to the wallet. If nobody accepts within two minutes, the hold is returned. Astrologers are paid by PayPal or Stripe. The listing plan, when offered on the website, is a Stripe subscription. The public website does not offer live sessions or a wallet.</p>
 <p>The birth chart, life periods, dosha, panchang, matching, daily horoscope and kundli PDF are free and do not require a purchase.</p>
 
 <h2>Who else receives information</h2>
@@ -118,17 +119,17 @@ document.documentElement.setAttribute('data-client', useIosCopy() ? 'ios' : 'pla
 <p>A one-off chart request is not kept after the reply. Acharya purchase records (transaction or order id, and a hash) are kept so a purchase cannot be reused. Wallet, payout, and tax records are kept as required for refunds, disputes, and taxes. Live-session messages and the shared chart stay until the account is deleted. Profiles and Acharya chats on the phone stay until you delete them there.</p>
 
 <h2>Deletion</h2>
-<p>In the app, open Profile and choose Delete account. That removes profiles and Acharya chats on the phone, live-session messages, the shared chart, your favourites, your notification choices, and the push token. Removing a favourite, switching off “Notify me when online”, or turning off notifications in your phone settings also stops these notifications. The remaining Stripe wallet balance is refunded to the original card. We keep payment, payout, and tax records with the device id removed from the wallet ledger. Card numbers are never stored. An astrologer deletes the provider account from Astrologer mode, Settings. That removes the public listing. Payout and tax records are kept. If you delete your account, a rating or report you sent is unlinked from your device. The anonymous star value may remain in the astrologer’s average.</p>
+<p>On the website, open Profile, then People, and delete a saved profile to remove that chart and chat from this browser. The website does not show Delete account. To ask us to delete records stored for this device, email <a href="mailto:info@ikshana.com">info@ikshana.com</a>. In the Android or iPhone app, when Delete account is shown on Profile, that removes profiles and Acharya chats on the phone, live-session messages, the shared chart, your favourites, your notification choices, and the push token. Removing a favourite, switching off “Notify me when online”, or turning off notifications in your phone settings also stops these notifications. The remaining Stripe wallet balance is refunded to the original card. We keep payment, payout, and tax records with the device id removed from the wallet ledger. Card numbers are never stored. An astrologer deletes the provider account from Astrologer mode, Settings. That removes the public listing. Payout and tax records are kept. If you delete your account, a rating or report you sent is unlinked from your device. The anonymous star value may remain in the astrologer’s average.</p>
 
 <h2>Children</h2>
-<p>Drishti is not directed at children. You must be 18 or older to buy an Acharya question, add wallet money, or join a live session. We do not knowingly collect personal information from anyone under 17. If you believe we have, email us and we will delete it.</p>
+<p>Drishti is not directed at children. You must be 18 or older to buy an Acharya question, add wallet money, or join a live session. We do not knowingly collect personal information from anyone under 18. If you believe we have, email us and we will delete it.</p>
 
 <h2>Analytics, ads and tracking</h2>
 <p>None. Drishti has no advertising, no third-party analytics and no cross-app tracking.</p>
 
 <h2>Contact</h2>
 <p>Ikshana Solutions LLC, 273 Lewis Fisher Dr, Hopewell NJ 08560<br>
-<a href="mailto:ikshanasolution123@gmail.com">ikshanasolution123@gmail.com</a></p>
+<a href="mailto:info@ikshana.com">info@ikshana.com</a></p>
 <script>
 var ios = useIosCopy();
 var hi = false;

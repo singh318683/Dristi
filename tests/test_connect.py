@@ -2005,7 +2005,8 @@ if (!check('drishti-ios.vercel.app', '', {})) process.exit(2);
 if (check('dristi-six.vercel.app', '', {})) process.exit(3);
 if (check('drishti-android-staging.vercel.app', '', {})) process.exit(4);
 if (check('example.com', '?shell=android', {})) process.exit(5);
-if (!check('example.com', '', {})) process.exit(6);
+if (check('example.com', '', {})) process.exit(6);
+if (check('drishti.ikshana-solutions.com', '', {})) process.exit(8);
 if (!check('example.com', '', {Capacitor: {getPlatform() { return 'ios'; }, isNativePlatform() { return true; }}})) process.exit(7);
 """
         ran = subprocess.run(["node", "-e", script, os.path.join(root, "web", page)], capture_output=True, text=True)

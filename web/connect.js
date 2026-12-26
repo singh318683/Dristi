@@ -208,11 +208,11 @@
     session_active: ['End the session first, then delete the account.', 'पहले सत्र समाप्त करें, फिर खाता हटाएँ।'],
     demo_protected: ['This shared review account cannot be changed.', 'यह साझा समीक्षा खाता बदला नहीं जा सकता।'],
     demo_unavailable: ['The review demo is not configured on the server yet.', 'समीक्षा डेमो सर्वर पर अभी सेट नहीं है।'],
-    invite_required: ['Drishti is invite only for astrologers right now. Contact info@ikshana-solutions.com.', 'दृष्टि में ज्योतिषी बनना अभी केवल आमंत्रण पर है। info@ikshana-solutions.com पर संपर्क करें।'],
+    invite_required: ['Drishti is invite only for astrologers right now. Contact info@ikshana.com.', 'दृष्टि में ज्योतिषी बनना अभी केवल आमंत्रण पर है। info@ikshana.com पर संपर्क करें।'],
     invite_invalid: ['That invite code was not recognised. Check the code and try again.', 'यह आमंत्रण कोड पहचाना नहीं गया। कोड जाँचकर फिर कोशिश करें।'],
     invite_mismatch: ['This invite was sent to a different email address. A forwarded invite will not work.', 'यह आमंत्रण किसी और ईमेल पर भेजा गया था। आगे भेजा गया आमंत्रण काम नहीं करेगा।'],
-    invite_expired: ['This invite has expired. It was valid for 14 days. Contact info@ikshana-solutions.com if you still need one.', 'इस आमंत्रण की अवधि समाप्त हो गई है। यह 14 दिन के लिए था। फिर चाहिए तो info@ikshana-solutions.com पर लिखें।'],
-    invite_revoked: ['This invite is no longer valid. Contact info@ikshana-solutions.com.', 'यह आमंत्रण अब मान्य नहीं है। info@ikshana-solutions.com पर संपर्क करें।'],
+    invite_expired: ['This invite has expired. It was valid for 14 days. Contact info@ikshana.com if you still need one.', 'इस आमंत्रण की अवधि समाप्त हो गई है। यह 14 दिन के लिए था। फिर चाहिए तो info@ikshana.com पर लिखें।'],
+    invite_revoked: ['This invite is no longer valid. Contact info@ikshana.com.', 'यह आमंत्रण अब मान्य नहीं है। info@ikshana.com पर संपर्क करें।'],
     invite_used: ['This invite has already been used. If you applied, sign in instead.', 'यह आमंत्रण इस्तेमाल हो चुका है। आवेदन कर चुके हैं तो साइन इन करें।'],
     too_many_attempts: ['Too many attempts. Please wait a few minutes and try again.', 'बहुत अधिक कोशिशें। कुछ मिनट रुककर फिर कोशिश करें।'],
     bad_verification: ['That code is not right. Check the email and try again.', 'यह कोड सही नहीं है। ईमेल जाँचकर फिर कोशिश करें।'],
@@ -1796,7 +1796,7 @@
   }
   function inviteGateForm(prefill) {
     return `<form class="card" id="inviteGate"><h3>${tr('Invite only', 'केवल आमंत्रण')}</h3>
-      <p class="sub">${tr('Drishti is invite only for astrologers right now. Contact info@ikshana-solutions.com.', 'दृष्टि में ज्योतिषी बनना अभी केवल आमंत्रण पर है। info@ikshana-solutions.com पर संपर्क करें।')}</p>
+      <p class="sub">${tr('Drishti is invite only for astrologers right now. Contact info@ikshana.com.', 'दृष्टि में ज्योतिषी बनना अभी केवल आमंत्रण पर है। info@ikshana.com पर संपर्क करें।')}</p>
       <p class="sub">${tr('The join page is', 'पंजीकरण पेज है')} <a id="inviteJoinLink" href="${JOIN_PUBLIC_URL}">${JOIN_PUBLIC_URL}</a>.</p>
       <input class="input" id="gateEmail" type="email" autocomplete="username" aria-label="${tr('Email the invite was sent to', 'जिस ईमेल पर आमंत्रण भेजा गया')}" placeholder="${tr('Email the invite was sent to', 'जिस ईमेल पर आमंत्रण भेजा गया')}">
       <input class="input" id="gateCode" autocomplete="off" autocapitalize="characters" aria-label="${tr('Invite code', 'आमंत्रण कोड')}" placeholder="DRS-4821" value="${esc(prefill)}">
@@ -1936,7 +1936,7 @@
         <input class="input" id="astroPass" type="password" autocomplete="current-password" aria-label="${tr('Password', 'पासवर्ड')}" placeholder="${tr('Password', 'पासवर्ड')}"></div>
       <button class="btn block" id="astroSignInBtn" type="submit">${tr('Sign in', 'साइन इन')}</button>
       <button class="btn quiet" type="button" id="forgotPass">${tr('Forgot password?', 'पासवर्ड भूल गए?')}</button>
-      <p class="sub" id="forgotNote" hidden>${tr('Contact Drishti support to reset your password.', 'पासवर्ड रीसेट करने के लिए दृष्टि सहायता से संपर्क करें।')} <a href="mailto:ikshanasolution123@gmail.com">ikshanasolution123@gmail.com</a></p></form>`;
+      <p class="sub" id="forgotNote" hidden>${tr('Contact Drishti support to reset your password.', 'पासवर्ड रीसेट करने के लिए दृष्टि सहायता से संपर्क करें।')} <a href="mailto:info@ikshana.com">info@ikshana.com</a></p></form>`;
   }
   function bindSignIn() {
     // TODO: when SMTP_HOST, SMTP_USER, and SMTP_PASSWORD are set, email a one-time reset link instead of asking the astrologer to contact support.
@@ -1974,9 +1974,9 @@
     } else if (status === 'pending') {
       message = tr('Your application is under review. We will email you when it is approved.', 'आपका आवेदन समीक्षा में है। स्वीकृत होने पर हम आपको ईमेल करेंगे।');
     } else if (status === 'suspended') {
-      message = tr('Your account is paused. Contact', 'आपका खाता रोका गया है। संपर्क करें:') + ' <a href="mailto:info@ikshana-solutions.com">info@ikshana-solutions.com</a>.';
+      message = tr('Your account is paused. Contact', 'आपका खाता रोका गया है। संपर्क करें:') + ' <a href="mailto:info@ikshana.com">info@ikshana.com</a>.';
     } else {
-      message = tr('This astrologer account is not active. Contact', 'यह ज्योतिषी खाता सक्रिय नहीं है। संपर्क करें:') + ' <a href="mailto:info@ikshana-solutions.com">info@ikshana-solutions.com</a>.';
+      message = tr('This astrologer account is not active. Contact', 'यह ज्योतिषी खाता सक्रिय नहीं है। संपर्क करें:') + ' <a href="mailto:info@ikshana.com">info@ikshana.com</a>.';
     }
     const next = action ? `<a class="btn block" id="joinPlanLink" href="${JOIN_SIGNIN_URL}" target="_blank" rel="noopener noreferrer">${action}</a>
         <p class="sub">${tr('Opens in your browser. Sign in there with the same email and password.', 'आपके ब्राउज़र में खुलेगा। वहाँ उसी ईमेल और पासवर्ड से साइन इन करें।')}</p>

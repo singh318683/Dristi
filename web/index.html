@@ -11,6 +11,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Drishti">
 <link rel="manifest" href="manifest.json">
+<link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="icon" type="image/png" href="favicon.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <title>Drishti · AI Jyotish</title>
@@ -296,6 +297,7 @@ html[lang=hi] .bub{line-height:1.7}
 .bub.ai{align-self:flex-start;background:var(--surface);border:1px solid var(--line);border-bottom-left-radius:6px}
 .bub.err{align-self:flex-start;background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--primary);border-radius:12px;color:var(--muted);font-size:14.5px}
 .bub.err b{display:block;margin-bottom:2px;color:var(--ink)}
+.bub.err a,.ask-note a{font-weight:650}
 .bub p{margin:0 0 6px} .bub p:last-child{margin:0}
 .bub ul{margin:4px 0 6px;padding-left:20px} .bub li{margin:3px 0}
 .bub em{color:var(--muted)}
@@ -514,7 +516,8 @@ body.app-fit .ring b{font-size:22px}
 body.app-fit .reveal{opacity:1;transform:none}
 .card.horo{overflow:hidden}
 .clamp3{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;line-height:1.45;max-height:4.35em}
-.sheet-bg.as-bottom{align-items:flex-end;padding:0}
+.sheet-bg.as-bottom{align-items:flex-end;padding:0;bottom:calc(var(--nav-h) + env(safe-area-inset-bottom))}
+body.app-fit .sheet-bg.as-bottom{bottom:calc(56px + env(safe-area-inset-bottom))}
 .sheet-bg.as-bottom:not([hidden]){animation:sheetFade .22s ease}
 .sheet.tall,.sheet.reading{width:min(100%,560px);max-height:min(75dvh,720px);border-radius:18px 18px 0 0;display:flex;flex-direction:column;padding:8px 14px calc(16px + env(safe-area-inset-bottom))}
 .sheet.reading{padding-top:2px;animation:sheetRise .32s var(--ease)}
@@ -1286,6 +1289,16 @@ function inIosApp() {
 function storeLine(playEn, playHi, iosEn, iosHi) {
   return inIosApp() ? tr(iosEn, iosHi) : tr(playEn, playHi);
 }
+function askStoreLinkHtml() {
+  if (inIosApp()) {
+    return `<a href="https://apps.apple.com/app/id6836943292" target="_blank" rel="noopener">${tr('Open the App Store', 'App Store खोलें')}</a>`;
+  }
+  return `<a href="https://play.google.com/store/apps/details?id=com.ikshana.drishti" target="_blank" rel="noopener">${tr('Get Drishti on Google Play', 'Google Play पर दृष्टि पाएँ')}</a>`;
+}
+function webAskFallbackHtml() {
+  if (inIosApp() || inAndroidApp() || window.DrishtiPlay) return '';
+  return `<p class="ask-note" id="askStore">${tr('Questions are answered in the Android app.', 'प्रश्न Android ऐप में उत्तरित होते हैं।')} ${askStoreLinkHtml()}. ${tr('Chart, matching and horoscope stay free here.', 'कुंडली, मिलान और राशिफल यहाँ मुफ़्त हैं।')}</p>`;
+}
 // The Android app opens https://dristi-six.vercel.app/?shell=android. The mark is kept
 // for this tab only, so the same site opened later in Chrome stays the plain website.
 function inAndroidApp() {
@@ -1840,19 +1853,22 @@ function horoGlanceSentence(text, sign) {
   const stripLead = s => {
     let out = s;
     if (lead.length) {
-      const re = new RegExp('^(?:' + lead.join('|') + ')(?:\\s*\\([^)]{0,24}\\))?\\s*[·•:\\-–]*\\s*', 'i');
+      const re = new RegExp('^(?:' + lead.join('|') + ')(?:\\s*\\([^)]{0,24}\\))?\\s*[|·•,:;\\-–]*\\s*', 'i');
       out = out.replace(re, '');
-      out = out.replace(new RegExp('^(?:' + lead.join('|') + ')\\s*[·•:\\-–]*\\s*', 'i'), '');
+      out = out.replace(new RegExp('^(?:' + lead.join('|') + ')\\s*[|·•,:;\\-–]*\\s*', 'i'), '');
     }
     return out
-      .replace(/^\d{1,2}\s+[A-Za-z\u0900-\u097F.]+\s+\d{4}\s*[·•:\-–]*\s*/, '')
+      .replace(/^[|·•,:;\-–]+\s*/, '')
+      .replace(/^\d{1,2}\s+[A-Za-z\u0900-\u097F.]+\s+\d{4}\s*[|·•,:;\-–]*\s*/, '')
+      .replace(/^[|·•,:;\-–]+\s*/, '')
       .replace(/^(?:horoscope|राशिफल)\s*[.।:]?\s*/i, '')
       .replace(/\b\d{4}-\d{2}-\d{2}\b/g, '')
       .replace(/\s+/g, ' ')
+      .replace(/^[|·•,:;\-–]+\s*/, '')
       .trim();
   };
-  const kept = parts.filter(s => !titleish(s));
-  return stripLead(kept[0] || parts[0] || '');
+  const kept = parts.filter(s => !titleish(s)).map(stripLead).filter(s => s && !/^\d{1,2}\s+[A-Za-z\u0900-\u097F.]+\s+\d{4}$/.test(s));
+  return kept[0] || stripLead(parts[0] || '');
 }
 const PLANET_GLYPH = {
   Sun: '\u2609\uFE0E', Moon: '\u263D\uFE0E', Mars: '\u2642\uFE0E', Mercury: '\u263F\uFE0E',
@@ -2614,7 +2630,7 @@ const ERR = {
   billing_unavailable: () => [storeLine('Google Play could not be reached', 'Google Play तक नहीं पहुँच सके', 'The App Store could not be reached', 'App Store तक नहीं पहुँच सके'), tr('The question was not answered. Try again with the same purchase.', 'प्रश्न का उत्तर नहीं दिया गया। उसी खरीदारी के साथ फिर कोशिश करें।')],
   billing_key_invalid: () => [tr('App Store billing is not ready on the server', 'सर्वर पर App Store बिलिंग तैयार नहीं है'), tr('The question was not answered. The same purchase can be used again.', 'प्रश्न का उत्तर नहीं दिया गया। वही खरीदारी फिर इस्तेमाल हो सकती है।')],
   billing_unauthorized: () => [tr('The App Store rejected the server login', 'App Store ने सर्वर लॉगिन अस्वीकार किया'), tr('The question was not answered. The same purchase can be used again once the server key is corrected.', 'प्रश्न का उत्तर नहीं दिया गया। सर्वर कुंजी ठीक होने पर वही खरीदारी फिर इस्तेमाल हो सकती है।')],
-  play_unavailable: () => [storeLine('Google Play is not available here', 'यहाँ Google Play उपलब्ध नहीं है', 'The App Store is not available here', 'यहाँ App Store उपलब्ध नहीं है'), storeLine('Each Acharya question is $0.99 inside the Android app. This browser cannot start a Play purchase. Your chart, periods, dosha, panchang, matching, horoscope and kundli PDF stay free.', 'आचार्य का हर प्रश्न Android ऐप में $0.99 है। यह ब्राउज़र Play खरीदारी शुरू नहीं कर सकता। कुंडली, दशा, दोष, पंचांग, मिलान, राशिफल और कुंडली PDF मुफ़्त हैं।', 'Each Acharya question is $0.99 inside the iPhone app. This browser cannot start an App Store purchase. Your chart, periods, dosha, panchang, matching, horoscope and kundli PDF stay free.', 'आचार्य का हर प्रश्न iPhone ऐप में $0.99 है। यह ब्राउज़र App Store खरीदारी शुरू नहीं कर सकता। कुंडली, दशा, दोष, पंचांग, मिलान, राशिफल और कुंडली PDF मुफ़्त हैं।')],
+  play_unavailable: () => [storeLine('Google Play is not available here', 'यहाँ Google Play उपलब्ध नहीं है', 'The App Store is not available here', 'यहाँ App Store उपलब्ध नहीं है'), storeLine('Each Acharya question is $0.99 inside the Android app. This browser cannot start a Play purchase. Your chart, periods, dosha, panchang, matching, horoscope and kundli PDF stay free.', 'आचार्य का हर प्रश्न Android ऐप में $0.99 है। यह ब्राउज़र Play खरीदारी शुरू नहीं कर सकता। कुंडली, दशा, दोष, पंचांग, मिलान, राशिफल और कुंडली PDF मुफ़्त हैं।', 'Each Acharya question is $0.99 inside the iPhone app. This browser cannot start an App Store purchase. Your chart, periods, dosha, panchang, matching, horoscope and kundli PDF stay free.', 'आचार्य का हर प्रश्न iPhone ऐप में $0.99 है। यह ब्राउज़र App Store खरीदारी शुरू नहीं कर सकता। कुंडली, दशा, दोष, पंचांग, मिलान, राशिफल और कुंडली PDF मुफ़्त हैं।') + ' ' + askStoreLinkHtml()],
   payment_cancelled: () => [tr('Purchase cancelled', 'खरीदारी रद्द'), tr('The question was not sent.', 'प्रश्न नहीं भेजा गया।')],
   network: () => [tr("Couldn't reach the astrologer", 'ज्योतिषी से संपर्क नहीं हो सका'), tr('Check your connection and try again. If you already paid, use that purchase again. You were not charged a second time.', 'कनेक्शन जाँचें और फिर कोशिश करें। अगर भुगतान हो चुका है, तो वही खरीदारी फिर इस्तेमाल करें। दूसरी बार शुल्क नहीं लगा।')],
   llm_error: () => [tr('Something went wrong', 'कुछ गड़बड़ हुई'), tr('If the answer never started, the same purchase can be used again.', 'अगर उत्तर शुरू नहीं हुआ, तो वही खरीदारी फिर इस्तेमाल हो सकती है।')],
@@ -2730,7 +2746,7 @@ function bindAskForm() {
   }
 }
 function threadComposerHtml() {
-  return `<div class="composer" id="composer">${talkLiveHtml()}${askFormHtml(false)}<p class="ask-note" id="askNote">${tr('Charged only when the answer starts', 'शुल्क तभी, जब उत्तर शुरू हो')}</p><p class="ask-remedy" id="askRemedy">${tr('Remedies, if offered, are optional and free.', 'उपाय हों तो वैकल्पिक और मुफ़्त।')}</p></div>`;
+  return `<div class="composer" id="composer">${talkLiveHtml()}${askFormHtml(false)}<p class="ask-note" id="askNote">${tr('Charged only when the answer starts', 'शुल्क तभी, जब उत्तर शुरू हो')}</p>${webAskFallbackHtml()}<p class="ask-remedy" id="askRemedy">${tr('Remedies, if offered, are optional and free.', 'उपाय हों तो वैकल्पिक और मुफ़्त।')}</p></div>`;
 }
 function bindAskThread(box) {
   if (!box || box.dataset.bound) return;
@@ -2764,7 +2780,7 @@ function pageAsk() {
   const p = activeProfile(), hist = store.get(chatKey(), []), on = !!(S.status && S.status.ai_configured);
   const head = `<header class="top ask-top"><div class="ttl"><b>${tr('Acharya', 'आचार्य')}</b><small>${tr('AI astrologer', 'AI ज्योतिषी')}${on ? '' : ' · ' + tr('not on yet', 'अभी चालू नहीं')}</small></div><button class="iconbtn langbtn" id="langBtn">${hi() ? 'English' : 'हिंदी'}</button></header>
     <button class="asking" id="whoBtn" aria-haspopup="dialog">${tr('Reading the chart of', 'इनकी कुंडली पढ़ रहे हैं:')} <span class="avatar sm">${initial(p.name)}</span><b style="color:var(--ink)">${esc(p.name)}</b>${I.chev()}</button>`;
-  const note = `<p class="ask-note" id="askNote">${tr('Charged only when the answer starts', 'शुल्क तभी, जब उत्तर शुरू हो')}</p>`;
+  const note = `<p class="ask-note" id="askNote">${tr('Charged only when the answer starts', 'शुल्क तभी, जब उत्तर शुरू हो')}</p>${webAskFallbackHtml()}`;
   if (!hist.length) {
     $('#app').innerHTML = `<div class="chat is-empty">${head}<div class="ask-stage" id="askStage"><div id="astroModeSlot" hidden></div><div class="welcome ask-hero"><div class="ask-om" aria-hidden="true"><span class="dev">ॐ</span></div><h1>${tr(`Namaste, ${esc(p.name)}. What would you like to know?`, `नमस्ते, ${esc(p.name)}। आप क्या जानना चाहेंगे?`)}</h1></div>${talkLiveHtml()}${askFormHtml(true)}${note}</div></div>`;
   } else {

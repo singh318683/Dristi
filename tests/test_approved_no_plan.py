@@ -55,6 +55,6 @@ def test_app_message_depends_on_status(client):
     assert "You're approved!" in block and "Start your free ' + days + '-day trial to go online" in block
     assert "आप स्वीकृत हैं!" in block
     assert "Your application is under review." in block
-    assert "Your account is paused. Contact" in block and "mailto:info@ikshana-solutions.com" in block
+    assert "Your account is paused. Contact" in block and "mailto:info@ikshana.com" in block
     assert "https://dristi-six.vercel.app/join?signin=1" in block
     assert 'target="_blank"' in block and "recheckPlan" in block

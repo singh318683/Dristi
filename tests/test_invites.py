@@ -210,7 +210,9 @@ def test_the_open_form_is_closed_and_names_the_public_page(client, monkeypatch):
     assert closed.status_code == 403 and closed.json()["detail"] == "invite_required"
     for path in ("/join", "/join.html"):
         page = client.get(path).text
-        assert "Drishti is invite only for astrologers right now. Contact info@ikshana-solutions.com." in page, path
+        assert "Drishti is invite only for astrologers right now. Contact info@ikshana.com." in page, path
+        assert 'href="/terms.html"' in page and 'href="/privacy.html"' in page
+        assert "mailto:info@ikshana.com" in page
         assert "https://drishti.ikshana-solutions.com/join" in page
         assert 'id="formView" hidden' in page and 'id="gateForm"' in page
         assert 'id="joinForm"' in page

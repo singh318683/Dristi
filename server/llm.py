@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from datetime import datetime
 from typing import AsyncIterator
 
@@ -90,12 +91,170 @@ HOROSCOPE_PROMPT = """You are the daily-horoscope writer for the {app} Vedic ast
 Write today's horoscope only for people whose Moon sign (rashi) is {sign} ({sign_hi}). \
 Use ONLY the sidereal transit JSON. Every house_from_rashi value is already counted from {sign}; \
 use those numbers and do not recount from another rashi or from the Moon's current sign. \
+The Moon's house_from_rashi is {moon_house}. You must say the Moon is in house {moon_house}. \
+Lucky number must be {moon_house}. Do not name any other house for the Moon and do not invent a different lucky number. \
 The first line must name this rashi ({sign} in English, {sign_hi} in Hindi) and the date in the JSON. \
 Do not title the reading with any other sign, even when a planet is transiting that sign. \
 Mention the Moon's house_from_rashi and one slower influence (Jupiter, Saturn or Rahu/Ketu) by its house_from_rashi. \
 Give: a 2-sentence overview, then one short line each for **Love**, **Career**, **Money**, **Health** \
 (self-care only, no medical claims), then "Lucky colour" and "Lucky number". \
 Warm and encouraging, no fear, no certainty, under 140 words. {lang_rule}"""
+
+_EN_ORDINAL = {
+    1: "1st", 2: "2nd", 3: "3rd", 4: "4th", 5: "5th", 6: "6th",
+    7: "7th", 8: "8th", 9: "9th", 10: "10th", 11: "11th", 12: "12th",
+}
+_HI_HOUSE = {
+    1: "प्रथम", 2: "द्वितीय", 3: "तृतीय", 4: "चतुर्थ", 5: "पंचम", 6: "षष्ठ",
+    7: "सप्तम", 8: "अष्टम", 9: "नवम", 10: "दशम", 11: "एकादश", 12: "द्वादश",
+}
+_HI_HOUSE_ALIASES = {
+    1: ("प्रथम", "पहले", "पहला", "एकवें"),
+    2: ("द्वितीय", "दूसरे", "दूसरा"),
+    3: ("तृतीय", "तीसरे", "तीसरा"),
+    4: ("चतुर्थ", "चौथे", "चौथा"),
+    5: ("पंचम", "पाँचवें", "पांचवें", "पाँचवाँ", "पांचवां"),
+    6: ("षष्ठ", "छठे", "छठा", "छठवें"),
+    7: ("सप्तम", "सातवें", "सातवाँ", "सातवां"),
+    8: ("अष्टम", "आठवें", "आठवाँ", "आठवां"),
+    9: ("नवम", "नौवें", "नौवाँ", "नौवां"),
+    10: ("दशम", "दसवें", "दसवाँ", "दसवां"),
+    11: ("एकादश", "ग्यारहवें", "ग्यारहवाँ", "ग्यारहवां"),
+    12: ("द्वादश", "बारहवें", "बारहवाँ", "बारहवां"),
+}
+_MOON_MARK = ("moon", "चंद्र", "चन्द्र", "चांद")
+_OTHER_PLANET = re.compile(
+    r"\b(?:jupiter|saturn|rahu|ketu|sun|mars|venus|mercury)\b|गुरु|शनि|राहु|केतु|सूर्य|मंगल|शुक्र|बुध",
+    flags=re.I,
+)
+
+
+def _sentences(text: str) -> list[str]:
+    parts = re.split(r"(?<=[.!?।])(\s+)", text or "")
+    out, buf = [], ""
+    for part in parts:
+        buf += part
+        if re.search(r"[.!?।]\s*$", buf):
+            out.append(buf)
+            buf = ""
+    if buf:
+        out.append(buf)
+    return out or [text or ""]
+
+
+def _moon_clause(sentence: str) -> str:
+    """The slice of a sentence that belongs to the Moon, stopping at the next planet."""
+    low = sentence.lower()
+    start = -1
+    for mark in _MOON_MARK:
+        at = low.find(mark)
+        if at >= 0 and (start < 0 or at < start):
+            start = at
+    if start < 0:
+        return ""
+    rest = sentence[start:]
+    nxt = _OTHER_PLANET.search(rest[4:] if len(rest) > 4 else "")
+    if nxt:
+        return rest[: nxt.start() + 4]
+    return rest
+
+
+def _moon_house(value) -> int | None:
+    try:
+        house = int(value)
+    except (TypeError, ValueError):
+        return None
+    return house if 1 <= house <= 12 else None
+
+
+def _houses_in(chunk: str) -> set[int]:
+    found: set[int] = set()
+    low = chunk.lower()
+    for n, ordinal in _EN_ORDINAL.items():
+        if ordinal + " house" in low or f"house {n}" in low or f"{n}th house" in low:
+            found.add(n)
+    for n, names in _HI_HOUSE_ALIASES.items():
+        if any(name + " भाव" in chunk for name in names) or f"{n}वें भाव" in chunk or f"{n}वे भाव" in chunk:
+            found.add(n)
+    return found
+
+
+def _claimed_moon_houses(text: str) -> set[int]:
+    found: set[int] = set()
+    for sentence in _sentences((text or "").replace("*", " ")):
+        clause = _moon_clause(sentence)
+        if clause:
+            found |= _houses_in(clause)
+    return found
+
+
+def horoscope_matches_transits(text: str | None, moon_house: int, lang: str = "en") -> bool:
+    """True when the reading does not put the Moon or lucky number in a different house."""
+    house = _moon_house(moon_house)
+    if not text or house is None:
+        return False
+    claimed = _claimed_moon_houses(text)
+    if claimed and claimed != {house}:
+        return False
+    lucky = _lucky_number(text)
+    return lucky is None or lucky == house
+
+
+def _lucky_number(text: str) -> int | None:
+    match = re.search(
+        r"(?:lucky\s*number|भाग्य\s*अंक|शुभ\s*अंक|लकी\s*नंबर)\s*[:：\-*]*\s*(\d{1,2})",
+        text or "",
+        flags=re.I,
+    )
+    if not match:
+        return None
+    return _moon_house(match.group(1))
+
+
+def _rewrite_moon_clause(sentence: str, house: int) -> str:
+    """Replace only the Moon's house in this sentence, leaving other planets alone."""
+    plain = sentence.replace("*", " ")
+    clause = _moon_clause(plain)
+    if not clause:
+        return sentence
+    moon_wrong = {n for n in _houses_in(clause) if n != house}
+    if not moon_wrong:
+        return sentence
+    low = sentence.lower()
+    moon_at = min((low.find(mark) for mark in _MOON_MARK if mark in low), default=-1)
+    if moon_at < 0:
+        return sentence
+    end = len(sentence)
+    nxt = _OTHER_PLANET.search(sentence[moon_at + 4:])
+    if nxt:
+        end = moon_at + 4 + nxt.start()
+    head, mid, tail = sentence[:moon_at], sentence[moon_at:end], sentence[end:]
+    for n in sorted(moon_wrong):
+        mid = re.sub(rf"\b{_EN_ORDINAL[n]}\s+house\b", f"{_EN_ORDINAL[house]} house", mid, flags=re.I)
+        mid = re.sub(rf"\b{n}(?:st|nd|rd|th)\s+house\b", f"{_EN_ORDINAL[house]} house", mid, flags=re.I)
+        mid = re.sub(rf"\bhouse\s+{n}\b", f"house {house}", mid, flags=re.I)
+        for alias in _HI_HOUSE_ALIASES[n]:
+            mid = mid.replace(alias + " भाव", _HI_HOUSE[house] + " भाव")
+        mid = mid.replace(f"{n}वें भाव", f"{house}वें भाव")
+        mid = mid.replace(f"{n}वे भाव", f"{house}वे भाव")
+    return head + mid + tail
+
+
+def align_horoscope(text: str, moon_house: int, lang: str = "en") -> str:
+    """Rewrite a generated reading so the Moon house and lucky number match the transit."""
+    house = _moon_house(moon_house)
+    if not text or house is None:
+        return text
+    out = "".join(_rewrite_moon_clause(sentence, house) for sentence in _sentences(text))
+    lucky = _lucky_number(out)
+    if lucky is not None and lucky != house:
+        out = re.sub(
+            r"((?:lucky\s*number|भाग्य\s*अंक|शुभ\s*अंक|लकी\s*नंबर)\s*[:：\-*]*\s*)\d{1,2}",
+            rf"\g<1>{house}",
+            out,
+            flags=re.I,
+        )
+    return out
 
 
 def config() -> dict:
