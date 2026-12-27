@@ -72,7 +72,7 @@ The phone starts a Play purchase, then `POST /api/chat` sends the purchase token
 
 Until `PLAY_SERVICE_ACCOUNT_JSON` is set, the server refuses every question. It does not answer for free.
 
-The Android project in `android/` is that wrapper. It opens the site as a Trusted Web Activity and turns on Play Billing for `https://play.google.com/billing`. The app does not consume the purchase. If the phone has no browser that can run a Trusted Web Activity, a WebView fallback sets `window.DrishtiPlay` with `purchase` and `listPurchases`, and that path does not consume either. How to open the project, sign a bundle, and publish it is in `android/README.md`.
+The Android project in `android/` is that wrapper. It opens the site in a WebView and sets `window.DrishtiPlay` with `purchase` and `listPurchases`. The app does not consume the purchase. An AdMob banner sits under the page. Debug builds use Google's sample banner unit. How to open the project, where the ad IDs live, sign a bundle, and publish it is in `android/README.md`.
 
 `GET /.well-known/assetlinks.json` serves the statement for package `com.ikshana.drishti`. It stays an empty list until `ANDROID_SHA256_FINGERPRINTS` is set, and until then the Android app shows the browser bar.
 
@@ -98,7 +98,7 @@ Off until `ASTROLOGER_CONNECT_ENABLED=1` and `DATABASE_URL` point at Postgres. S
 ## Stubbed
 * Phone OTP: interface only (`OtpProvider`). Email magic link works without a provider key, and sends mail only when `SMTP_HOST` is set.
 * Birth profiles and Acharya chats are stored for the account once `DATABASE_URL` is set.
-* Android wrapper: `android/`. It is a Trusted Web Activity around the hosted site. Signing keys stay on your machine.
+* Android wrapper: `android/`. It opens the hosted site in a WebView, with a banner under the page. Signing keys stay on your machine.
 
 ## Now, in the app
 Single-viewport screens (detail opens in a sheet). Acharya is labelled an AI astrologer. The $0.99 price is shown before a question is sent. Answers can expand a "Why" line of houses, planets and dasha. Dosha, Sade Sati and panchang cards are free. Kundli PDF is `POST /api/kundli.pdf?lang=en|hi`. Share cards are drawn in the browser (1080×1920) and use the Web Share API, with a download fallback.

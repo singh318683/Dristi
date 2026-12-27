@@ -62,4 +62,9 @@ dependencies {
     // The page buys through the Digital Goods API. This app never consumes a purchase.
     implementation("com.google.androidbrowserhelper:billing:1.2.0")
     implementation("androidx.appcompat:appcompat:1.7.0")
+    // AdMob. IDs are in res/values/admob.xml. Debug builds stay on Google's sample IDs.
+    // 25.6.0 requires Kotlin 2.3. This project stays on AGP 9.1, whose built-in
+    // Kotlin is 2.2.10, so 25.5.0 is the newest SDK that compiles here.
+    implementation("com.google.android.gms:play-services-ads:25.5.0")
+    implementation("com.google.android.ump:user-messaging-platform:4.0.0")
 }

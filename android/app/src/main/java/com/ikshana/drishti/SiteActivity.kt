@@ -12,6 +12,8 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -30,7 +32,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Used only when the phone has no browser that can run a Trusted Web Activity.
+ * The Android shell. The site runs in this WebView, and a banner sits under it.
  * Exposes window.DrishtiPlay exactly as the website expects.
  *
  * This class never calls consumeAsync or acknowledgePurchase. The server consumes
@@ -42,6 +44,8 @@ class SiteActivity : AppCompatActivity(), PurchasesUpdatedListener {
     private lateinit var billing: BillingClient
     private var billingReady = false
     private var pendingPurchase: PendingPurchase? = null
+    private var banner: BannerAd? = null
+    private lateinit var consent: AdsConsent
 
     // A voice consultation asked for the microphone before Android granted it.
     private var pendingMic: PermissionRequest? = null
@@ -64,8 +68,16 @@ class SiteActivity : AppCompatActivity(), PurchasesUpdatedListener {
             finish()
             return
         }
-        setContentView(web)
+        setContentView(R.layout.activity_site)
+        findViewById<FrameLayout>(R.id.web_container).addView(
+            web,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            ),
+        )
         configureWeb()
+        startAds()
         try {
             billing = BillingClient.newBuilder(this)
                 .setListener(this)
@@ -214,10 +226,45 @@ class SiteActivity : AppCompatActivity(), PurchasesUpdatedListener {
         runOnUiThread { web.evaluateJavascript(script, null) }
     }
 
+    override fun onPause() {
+        banner?.pause()
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        banner?.resume()
+    }
+
     override fun onDestroy() {
+        banner?.destroy()
+        banner = null
         if (this::billing.isInitialized) billing.endConnection()
         if (this::web.isInitialized) web.destroy()
         super.onDestroy()
+    }
+
+    /**
+     * Consent is requested before the Ads SDK starts. The banner is anchored
+     * under the page, so the site's own tab bar stays tappable.
+     */
+    private fun startAds() {
+        consent = AdsConsent(this)
+        val privacy = findViewById<TextView>(R.id.ad_privacy)
+        privacy.setOnClickListener {
+            consent.showPrivacyOptions(this) { refreshPrivacyButton(privacy) }
+        }
+        consent.gather(this) {
+            if (isFinishing || isDestroyed) return@gather
+            refreshPrivacyButton(privacy)
+            if (!consent.canRequestAds || banner != null) return@gather
+            val container = findViewById<FrameLayout>(R.id.ad_view_container)
+            banner = BannerAd(this, container).also { it.start() }
+        }
+    }
+
+    private fun refreshPrivacyButton(privacy: TextView) {
+        privacy.visibility = if (consent.privacyOptionsRequired) android.view.View.VISIBLE else android.view.View.GONE
     }
 
     private inner class Bridge {

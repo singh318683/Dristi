@@ -75,12 +75,12 @@ Chat is polled so it runs on Vercel. Voice is LiveKit. No phone numbers are exch
 
 ## Android app
 
-The Android app (`android/`, package `com.ikshana.drishti`) is a Trusted Web Activity over `https://dristi-six.vercel.app`. From 1.1.0 (versionCode 5) it opens `https://dristi-six.vercel.app/?shell=android`.
+The Android app (`android/`, package `com.ikshana.drishti`) opens `https://dristi-six.vercel.app` in a WebView. From 1.1.0 (versionCode 5) it opens `https://dristi-six.vercel.app/?shell=android`. A banner sits under the page.
 
 - **Recognising the app.** The page keeps the `?shell=android` mark in `sessionStorage` for that tab (`inAndroidApp()` in `web/index.html`) and sends `X-Drishti-Shell: android` on every API call. The same site opened later in Chrome is the plain website again. iOS still sends `X-Drishti-Shell: ios`.
 - **What the Android app shows.** Live astrologers, the USD wallet (with a line that it pays only for live sessions and that Acharya is paid through Google Play), sign-in only for astrologers, no listing plan, Google Play wording for Acharya, and Android wording on privacy and support pages. Acharya keeps using Play billing exactly as in 1.0.x.
 - **Server rules for `android`.** `/api/connect/apply` answers `403 signup_not_in_app`. Trial, plan and portal answer `403 plan_not_in_app` (as on iOS). Messages of an ended session answer `410 session_ended`. `/api/status` adds `stripe_google_pay`.
-- **Voice.** Chrome asks for the microphone. During a call the page holds a Screen Wake Lock and asks people to keep Drishti open. The WebView fallback asks for `RECORD_AUDIO` and grants only audio, only to the Drishti site.
+- **Voice.** The WebView asks for `RECORD_AUDIO` and grants only audio, only to the Drishti site. During a call the page holds a Screen Wake Lock and asks people to keep Drishti open.
 - **No push in 1.1.0.** Requests reach an astrologer only while the app is open, like iOS today.
 
 ### One database, two Vercel projects

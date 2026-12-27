@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      Production AdMob IDs for Drishti Android (com.ikshana.drishti).
+      admob_app_id is the AdMob app ID. The same value is written in
+      AndroidManifest.xml as com.google.android.gms.ads.APPLICATION_ID.
+      admob_banner_unit_id is the banner ad unit used by release builds.
+      Debug builds ignore the banner value and request Google's sample
+      anchored adaptive banner unit instead:
+        ca-app-pub-3940256099942544/9214589741
+    -->
+    <string name="admob_app_id" translatable="false">ca-app-pub-7991398343029209~6883096679</string>
+    <string name="admob_banner_unit_id" translatable="false">ca-app-pub-7991398343029209/3103633765</string>
+</resources>
