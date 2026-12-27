@@ -68,10 +68,10 @@ def test_webview_fallback_grants_only_the_microphone_to_drishti():
     assert "consumeAsync(" not in site and "acknowledgePurchase(" not in site
 
 
-def test_version_is_1_1_0_code_5():
+def test_version_is_1_1_1_code_6():
     gradle = GRADLE.read_text(encoding="utf-8")
-    assert "versionCode = 5" in gradle
-    assert 'versionName = "1.1.0"' in gradle
+    assert "versionCode = 6" in gradle
+    assert 'versionName = "1.1.1"' in gradle
     assert 'applicationId = "com.ikshana.drishti"' in gradle
 
 
@@ -88,7 +88,7 @@ def test_play_review_notes_cover_payments_policy_and_review_access():
         "DEMO_REVIEW_CODE",
         "Mobile payments and digital wallets",
         "RECORD_AUDIO",
-        "versionCode 5",
+        "versionCode 6",
         "listing plan",
     ):
         assert needle in notes, needle
@@ -122,7 +122,7 @@ def test_admob_uses_real_ids_in_release_and_a_sample_banner_in_debug():
     assert "getCurrentOrientationAnchoredAdaptiveBannerAdSize" in banner
     assert "getLargeAnchoredAdaptiveBannerAdSize" not in banner
     assert "if (BuildConfig.DEBUG) return SAMPLE_BANNER_UNIT_ID" in ids_kt
-    assert "versionCode = 5" in gradle and 'versionName = "1.1.0"' in gradle
+    assert "versionCode = 6" in gradle and 'versionName = "1.1.1"' in gradle
 
 
 def test_docs_name_every_android_switch():

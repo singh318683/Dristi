@@ -189,8 +189,8 @@ def test_owned_purchase_lookup_uses_the_purchase_json_and_the_listener():
     assert service.find("OwnedListPurchasesHandler") < service.find("super.onCreate()")
     assert 'commandName == "listPurchases"' in handler
     assert "PlayPurchaseIds.ids(purchase)" in handler
-    assert "versionCode = 5" in open(os.path.join(os.path.dirname(__file__), "..", "android", "app", "build.gradle.kts"), encoding="utf-8").read()
-    assert 'versionName = "1.1.0"' in open(os.path.join(os.path.dirname(__file__), "..", "android", "app", "build.gradle.kts"), encoding="utf-8").read()
+    assert "versionCode = 6" in open(os.path.join(os.path.dirname(__file__), "..", "android", "app", "build.gradle.kts"), encoding="utf-8").read()
+    assert 'versionName = "1.1.1"' in open(os.path.join(os.path.dirname(__file__), "..", "android", "app", "build.gradle.kts"), encoding="utf-8").read()
 
 
 def test_clientlog_does_not_print_purchase_tokens(client, capsys):
