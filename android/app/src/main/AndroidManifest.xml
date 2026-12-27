@@ -25,6 +25,11 @@
         android:theme="@style/Theme.Drishti"
         android:usesCleartextTraffic="false">
 
+        <!-- AdMob app ID. Same value as admob_app_id in res/values/admob.xml. -->
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="ca-app-pub-7991398343029209~6883096679" />
+
         <activity
             android:name=".LauncherActivity"
             android:exported="true"
@@ -75,7 +80,9 @@
         <activity
             android:name=".SiteActivity"
             android:exported="false"
-            android:screenOrientation="portrait" />
+            android:hardwareAccelerated="true"
+            android:screenOrientation="portrait"
+            android:windowSoftInputMode="adjustResize" />
 
         <!--
           android-browser-helper's LauncherActivity calls

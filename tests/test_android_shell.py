@@ -1,4 +1,4 @@
-"""The Android Trusted Web Activity: launch mark, microphone, version, and Play review notes."""
+"""The Android WebView shell: launch mark, microphone, version, ads, and Play review notes."""
 import re
 from pathlib import Path
 
@@ -33,6 +33,12 @@ def test_launch_url_marks_the_android_app():
     assert "private const val ORIGIN = BuildConfig.SITE_ORIGIN" in site
     assert 'private const val START_URL = ORIGIN + "?shell=android"' in site
     assert "web.loadUrl(START_URL)" in site and "web.loadUrl(ORIGIN)" not in site
+    # Chrome owns a Trusted Web Activity, so the launch opens the WebView shell
+    # that can keep a banner under the page.
+    launcher = (SRC / "LauncherActivity.kt").read_text(encoding="utf-8")
+    launch = launcher.split("override fun launchTwa()", 1)[1].split("override fun getFallbackStrategy", 1)[0]
+    assert "openShell()" in launch
+    assert "super.launchTwa()" not in launch
 
 
 def test_microphone_permission_for_voice_and_nothing_more():
@@ -87,6 +93,36 @@ def test_play_review_notes_cover_payments_policy_and_review_access():
     ):
         assert needle in notes, needle
     assert "DEMO_REVIEW=1" in notes  # documented as: never on production
+
+
+def test_admob_uses_real_ids_in_release_and_a_sample_banner_in_debug():
+    manifest = MANIFEST.read_text(encoding="utf-8")
+    gradle = GRADLE.read_text(encoding="utf-8")
+    ids = (ANDROID / "app" / "src" / "main" / "res" / "values" / "admob.xml").read_text(encoding="utf-8")
+    layout = (ANDROID / "app" / "src" / "main" / "res" / "layout" / "activity_site.xml").read_text(encoding="utf-8")
+    site = (SRC / "SiteActivity.kt").read_text(encoding="utf-8")
+    banner = (SRC / "BannerAd.kt").read_text(encoding="utf-8")
+    ids_kt = (SRC / "AdIds.kt").read_text(encoding="utf-8")
+
+    app_id = "ca-app-pub-7991398343029209~6883096679"
+    banner_id = "ca-app-pub-7991398343029209/3103633765"
+    assert 'android:name="com.google.android.gms.ads.APPLICATION_ID"' in manifest
+    assert 'android:value="' + app_id + '"' in manifest
+    assert app_id in ids and banner_id in ids
+    assert "ca-app-pub-3940256099942544/9214589741" in ids_kt
+    assert banner_id not in ids_kt
+    assert not (ANDROID / "app" / "src" / "debug" / "AndroidManifest.xml").exists()
+    assert "play-services-ads:25.5.0" in gradle
+    assert "user-messaging-platform:4.0.0" in gradle
+    assert 'android:id="@+id/web_container"' in layout
+    assert 'android:id="@+id/ad_view_container"' in layout
+    assert layout.index("web_container") < layout.index("ad_view_container")
+    assert "setContentView(R.layout.activity_site)" in site
+    assert "AdsConsent" in site and "canRequestAds" in site
+    assert "getCurrentOrientationAnchoredAdaptiveBannerAdSize" in banner
+    assert "getLargeAnchoredAdaptiveBannerAdSize" not in banner
+    assert "if (BuildConfig.DEBUG) return SAMPLE_BANNER_UNIT_ID" in ids_kt
+    assert "versionCode = 5" in gradle and 'versionName = "1.1.0"' in gradle
 
 
 def test_docs_name_every_android_switch():

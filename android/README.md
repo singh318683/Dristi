@@ -1,10 +1,10 @@
 # Drishti for Android
 
-This folder is an Android Studio project. It wraps https://dristi-six.vercel.app as a Trusted Web Activity. From 1.1.0 (versionCode 5) it opens `https://dristi-six.vercel.app/?shell=android`, which turns on live astrologers inside the app only. See [PLAY_REVIEW_NOTES.md](PLAY_REVIEW_NOTES.md). The package name is `com.ikshana.drishti`. The app name on the phone is Drishti.
+This folder is an Android Studio project. It opens https://dristi-six.vercel.app in a WebView. From 1.1.0 (versionCode 5) it opens `https://dristi-six.vercel.app/?shell=android`, which turns on live astrologers inside the app only. See [PLAY_REVIEW_NOTES.md](PLAY_REVIEW_NOTES.md). The package name is `com.ikshana.drishti`. The app name on the phone is Drishti.
 
-An Acharya question is the Play consumable `acharya_question` at $0.99. Chrome shows the Play purchase sheet through the Digital Goods API (`https://play.google.com/billing`). The purchase token goes to the website, and the server checks it with Google. This app does not acknowledge or consume the purchase. The server consumes it after an answer has started, so a failed answer can be tried again with the same purchase.
+The page used to open as a Trusted Web Activity. Chrome draws that activity across the whole screen, and a native AdMob banner cannot sit under it. The WebView shell is what leaves a strip for the banner. Play Billing still works: the WebView sets `window.DrishtiPlay.purchase` and `window.DrishtiPlay.listPurchases`. The purchase token goes to the website, and the server checks it with Google. This app does not acknowledge or consume the purchase. The server consumes it after an answer has started, so a failed answer can be tried again with the same purchase.
 
-If the phone has no browser that can run a Trusted Web Activity, the app opens the site in a WebView and sets `window.DrishtiPlay.purchase` and `window.DrishtiPlay.listPurchases`. That path does not consume the purchase either.
+Birth details saved while the app opened Chrome stay in Chrome. The WebView has its own storage. A person who signed in can load those profiles again from the account.
 
 The project uses Android Gradle Plugin 9.1.0 and Gradle 9.3.1, which is the Gradle version the AGP 9.1 release notes list as both the minimum and the default. Kotlin is the built-in compiler from AGP 9.1 (Kotlin Gradle plugin 2.2.10 on that compatibility table). `minSdk` is 24. `compileSdk` and `targetSdk` are 36, with build-tools 36.0.0. The screen is portrait. Colours match the website: cream `#FAF7F2`, saffron `#B35A00`, indigo `#1F1A4D`.
 
@@ -19,6 +19,22 @@ No keystore and no password belong in this folder. `local.properties` is created
 5. If Drishti from an older build is already on the phone, uninstall it first, then press Run. The app opens the live site. With no network, it shows an offline screen and a Try again button. A build from before the site-settings activity was declared crashed on open on Android 12; uninstalling clears that install.
 
 A debug build can show the site. A $0.99 purchase works only after the app is installed from a Play testing track, the product exists, and you are a license tester. That is a Play rule, not something the debug button can skip.
+
+## Ads
+
+A banner sits under the page, below the site's own tab bar. It does not cover the chart, the reading, or the tabs.
+
+The AdMob app ID is in two places, and both must stay the same:
+- `app/src/main/AndroidManifest.xml`, meta-data `com.google.android.gms.ads.APPLICATION_ID`: `ca-app-pub-7991398343029209~6883096679`
+- `app/src/main/res/values/admob.xml`, `admob_app_id`: `ca-app-pub-7991398343029209~6883096679`
+
+The release banner ad unit is `admob_banner_unit_id` in `app/src/main/res/values/admob.xml`: `ca-app-pub-7991398343029209/3103633765`.
+
+Debug builds ignore that banner unit. `AdIds.bannerUnitId` in `app/src/main/java/com/ikshana/drishti/AdIds.kt` returns Google's sample anchored adaptive banner unit `ca-app-pub-3940256099942544/9214589741`, so a debug install does not send traffic to the real unit.
+
+Under Privacy & messaging in AdMob, publish a European regulations message and a US state regulations message if you serve those regions. The app asks for consent before it loads an ad. Where the form requires it, "Ad privacy choices" appears above the banner.
+
+The privacy policy must say the Android app shows ads. Play Console also asks whether the app contains ads, and the advertising ID declaration applies because the Ads SDK uses it. The Play listing is https://play.google.com/store/apps/details?id=com.ikshana.drishti.
 
 ## A test build that opens the staging site
 

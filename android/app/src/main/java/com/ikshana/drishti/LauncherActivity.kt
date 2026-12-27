@@ -7,9 +7,11 @@ import android.util.Log
 import com.google.androidbrowserhelper.trusted.TwaLauncher
 
 /**
- * Opens https://dristi-six.vercel.app/?shell=android as a Trusted Web Activity.
- * Play Billing is the Digital Goods API inside that activity. This class does not
- * acknowledge or consume a purchase; the server does that after an answer starts.
+ * Opens https://dristi-six.vercel.app/?shell=android in the WebView shell.
+ * A Trusted Web Activity is drawn by Chrome across the whole screen, so a native
+ * AdMob banner cannot sit under the page there. The WebView shell keeps Play
+ * Billing through window.DrishtiPlay. This class does not acknowledge or consume
+ * a purchase; the server does that after an answer starts.
  */
 class LauncherActivity : com.google.androidbrowserhelper.trusted.LauncherActivity() {
     override fun shouldLaunchImmediately(): Boolean = isOnline()
@@ -33,13 +35,9 @@ class LauncherActivity : com.google.androidbrowserhelper.trusted.LauncherActivit
     }
 
     override fun launchTwa() {
-        try {
-            super.launchTwa()
-        } catch (error: Exception) {
-            Log.e(TAG, "Trusted Web Activity launch hit a component-setting failure", error)
-            if (isFinishing || componentToggleAfterLaunch(error)) return
-            openShell()
-        }
+        // Chrome owns the Trusted Web Activity window, so the banner is hosted
+        // by SiteActivity instead. openShell finishes this launcher.
+        openShell()
     }
 
     override fun getFallbackStrategy(): TwaLauncher.FallbackStrategy {
@@ -48,20 +46,6 @@ class LauncherActivity : com.google.androidbrowserhelper.trusted.LauncherActivit
         return TwaLauncher.FallbackStrategy { context, _, _, done ->
             context.startActivity(Intent(context, SiteActivity::class.java))
             done?.run()
-        }
-    }
-
-    /**
-     * addSiteSettingsShortcut runs only after TwaLauncher.launch. That path has
-     * already asked the browser (or the WebView fallback) to open, so starting
-     * another activity here would stack a second copy of the site.
-     */
-    private fun componentToggleAfterLaunch(error: Throwable): Boolean {
-        return generateSequence(error) { it.cause }.any { thrown ->
-            thrown.stackTrace.any { frame ->
-                frame.methodName == "setComponentEnabledSetting" ||
-                    frame.methodName == "addSiteSettingsShortcut"
-            }
         }
     }
 

@@ -1,12 +1,13 @@
 # Google Play review notes: Drishti 1.1.0 (versionCode 5)
 
-Package `com.ikshana.drishti`. Drishti is a Trusted Web Activity over https://dristi-six.vercel.app. Version 1.1.0 adds live astrologers: a customer picks a named, approved person and talks to them by chat or voice, billed per minute.
+Package `com.ikshana.drishti`. Drishti opens https://dristi-six.vercel.app in a WebView. Version 1.1.0 adds live astrologers: a customer picks a named, approved person and talks to them by chat or voice, billed per minute.
 
 ## What changed in 1.1.0
 
 - The app opens `https://dristi-six.vercel.app/?shell=android`. The `?shell=android` mark tells the site it is inside the Play app. The site sends `X-Drishti-Shell: android` on its API calls. Live astrologers appear only inside the app, not on the public website.
-- `RECORD_AUDIO` and `MODIFY_AUDIO_SETTINGS` are declared for live voice calls. In the Trusted Web Activity, Chrome asks for the microphone when a voice session starts. In the WebView fallback (phones without a Trusted Web Activity browser), the app asks for `RECORD_AUDIO` and grants the microphone only to the Drishti site. The camera is never requested.
+- `RECORD_AUDIO` and `MODIFY_AUDIO_SETTINGS` are declared for live voice calls. The WebView asks for `RECORD_AUDIO` and grants the microphone only to the Drishti site. The camera is never requested.
 - No push notifications, no foreground service, no location, no contacts.
+- A Google AdMob banner sits under the page. Release builds use the Drishti banner ad unit. Debug builds use Google's sample banner unit.
 - versionCode 5, versionName 1.1.0.
 
 ## Payments (Payments policy)
@@ -42,6 +43,7 @@ Play Console > Policy and programs > App content > App access > "All or some fun
 - **Content rating:** answer again. Users can interact or exchange information (live chat and voice with an astrologer), with report and block. Digital purchases: yes.
 - **Account deletion:** in-app (Profile > Delete account, and Astro > Delete astrologer account). Web URL: `https://dristi-six.vercel.app/support.html` ("Delete your account").
 - **Store listing:** mention live astrologers, per-minute wallet billing in US dollars, Acharya $0.99 through Google Play, and 18+ to add money.
+- **Ads:** declare that the app contains ads. Complete the advertising ID declaration. The privacy policy must describe the AdMob banner before a release that uses production ad IDs.
 
 ## Known limits in 1.1.0
 
