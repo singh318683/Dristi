@@ -1,6 +1,10 @@
-# Google Play review notes: Drishti 1.1.0 (versionCode 5)
+# Google Play review notes: Drishti 1.1.1 (versionCode 6)
 
 Package `com.ikshana.drishti`. Drishti opens https://dristi-six.vercel.app in a WebView. Version 1.1.0 adds live astrologers: a customer picks a named, approved person and talks to them by chat or voice, billed per minute.
+
+## What changed in 1.1.1
+
+- versionCode 6, versionName 1.1.1.
 
 ## What changed in 1.1.0
 

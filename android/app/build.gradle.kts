@@ -14,8 +14,8 @@ android {
         minSdk = 24
         // Google Play requires new apps to target Android 16 (API 36) from 31 August 2026.
         targetSdk = 36
-        versionCode = 5
-        versionName = "1.1.0"
+        versionCode = 6
+        versionName = "1.1.1"
 
         // The site this app opens. Release builds use the production site.
         // For a staging test build, add `drishtiHost=drishti-android-staging.vercel.app`
