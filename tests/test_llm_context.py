@@ -244,7 +244,7 @@ def test_unknown_birth_time_does_not_offer_a_lagna():
 def test_prompt_rules_and_payload_stay_compact():
     text = llm.SYSTEM_PROMPT.format(app="Drishti", lang_rule=llm.LANG_RULES["en"])
     hindi = llm.SYSTEM_PROMPT.format(app="Drishti", lang_rule=llm.LANG_RULES["hi"])
-    llm.HOROSCOPE_PROMPT.format(app="Drishti", sign="Cancer", sign_hi="कर्क", lang_rule=llm.LANG_RULES["en"])
+    llm.HOROSCOPE_PROMPT.format(app="Drishti", sign="Cancer", sign_hi="कर्क", moon_house=9, lang_rule=llm.LANG_RULES["en"])
     for phrase in ("cite_only", "do_not_collapse", "pratyantardasha", "from_lagna", "from_moon",
                    "rules_houses", "D10", "doctor", "8th house", "time_known", "YYYY-MM-DD",
                    "FACTORS:", "never required", "In simple words", "सरल शब्दों में",
