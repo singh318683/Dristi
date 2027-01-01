@@ -84,7 +84,7 @@ app = FastAPI(title=APP_NAME)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 
-_FRESH_PAGES = {"/", "/index.html", "/connect.js", "/birthpicker.js", "/sw.js", "/privacy.html", "/terms.html", "/support.html", "/privacy", "/terms", "/support"}
+_FRESH_PAGES = {"/", "/index.html", "/connect.js", "/birthpicker.js", "/sw.js", "/privacy.html", "/terms.html", "/support.html", "/privacy", "/terms", "/support", "/blog", "/blog/", "/blog/2027-ekadashi-and-major-hindu-festivals-us-timezones", "/robots.txt", "/sitemap.xml"}
 
 
 @app.middleware("http")
@@ -1153,6 +1153,34 @@ def join():
 @app.get("/admin")
 def admin_page():
     return RedirectResponse(url="/#admin", status_code=307, headers={"Cache-Control": "no-store"})
+
+
+def _blog_html(name: str) -> HTMLResponse:
+    with open(os.path.join(WEB, "blog", name), encoding="utf-8") as f:
+        return HTMLResponse(f.read(), headers={"Cache-Control": "no-cache"})
+
+
+# Crawlable blog pages. These are real HTML documents, not the SPA hash routes.
+@app.get("/blog")
+@app.get("/blog/")
+def blog_index():
+    return _blog_html("index.html")
+
+
+@app.get("/blog/2027-ekadashi-and-major-hindu-festivals-us-timezones")
+@app.get("/blog/2027-ekadashi-and-major-hindu-festivals-us-timezones/")
+def blog_article_2027_festivals():
+    return _blog_html("2027-ekadashi-and-major-hindu-festivals-us-timezones.html")
+
+
+@app.get("/robots.txt")
+def robots_txt():
+    return FileResponse(os.path.join(WEB, "robots.txt"), media_type="text/plain", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/sitemap.xml")
+def sitemap_xml():
+    return FileResponse(os.path.join(WEB, "sitemap.xml"), media_type="application/xml", headers={"Cache-Control": "no-cache"})
 
 
 app.mount("/", StaticFiles(directory=WEB), name="web")

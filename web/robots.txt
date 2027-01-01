@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://drishti.ikshana-solutions.com/sitemap.xml
